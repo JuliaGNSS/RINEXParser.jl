@@ -113,3 +113,23 @@ end
     @test epoch_time(GNSSSignals.BDT(); week = 730, time_of_week = 86400).time ==
           DateTime(2019, 12, 30)
 end
+
+@testset "the epoch times agree with GNSSSignals' time systems" begin
+    # RINEXParser keeps its own week origins, so that its core needs no GNSSSignals;
+    # they are the ones GNSSSignals defines.
+    @test RINEXParser.SECONDS_PER_WEEK == GNSSSignals.SECONDS_PER_WEEK
+    for code in ("GPS", "GAL", "BDT")
+        time_system = gnss_time_system(code)
+        # Week 0 of a system starts at its TAI origin, labelled in its own time: the
+        # TAI origin less the system's offset from TAI.
+        origin = epoch_time(code; week = 0, time_of_week = 0).time
+        @test get_week_start_epoch(time_system, 0) - TAITime(origin) ==
+              GNSSSignals.get_tai_offset(time_system)
+        # And its weeks are GNSSSignals' weeks.
+        week, time_of_week = 1100, 345600.25
+        t = epoch_time(code; week, time_of_week)
+        @test t.time - origin ==
+              DateTime(get_week_start_epoch(time_system, week) + time_of_week) -
+              DateTime(get_week_start_epoch(time_system, 0))
+    end
+end
