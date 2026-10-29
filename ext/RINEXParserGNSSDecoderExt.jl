@@ -372,6 +372,8 @@ time_system_corrections(data::GPSData, week) = filter(
         ),
     ],
 )
+# Galileo's offset from UTC, and from GPS time: GAGP since RINEX 3.04, which
+# retired the GPGA label for the same value.
 time_system_corrections(data::GalileoData, week) = filter(
     !isnothing,
     [
@@ -385,7 +387,7 @@ time_system_corrections(data::GalileoData, week) = filter(
             UTC_WN_MODULUS,
         ),
         time_system_correction(
-            "GPGA",
+            "GAGP",
             data.A_0G,
             data.A_1G,
             data.t_0G,
