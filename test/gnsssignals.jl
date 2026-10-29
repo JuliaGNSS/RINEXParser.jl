@@ -25,13 +25,13 @@
             @test occursin("OS SIS ICD Issue 2.2", sprint(showerror, error))
             continue
         end
-        system = RINEXParser.satellite_system(signal)
-        @test system in ('G', 'E', 'C')
+        satellite_system = RINEXParser.satellite_system(signal)
+        @test satellite_system in ('G', 'E', 'C')
         # Every code is one RINEX 3.05 defines for its constellation, which
         # the writer checks a header against.
         for type in ('C', 'L', 'D', 'S')
             code = observation_code(type, signal)
-            @test RINEXParser.check_observation_code(system, code) == code
+            @test RINEXParser.check_observation_code(satellite_system, code) == code
             @test first(code) == type
         end
     end
