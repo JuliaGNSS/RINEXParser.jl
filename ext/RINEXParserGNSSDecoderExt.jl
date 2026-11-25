@@ -224,13 +224,12 @@ end
 # ─────────────────────────────────────────────────────────────────────────
 # Navigation-file header
 
-# Messages that carry no header records, and the ones that do.
-add_header_records!(header::RinexNavHeader, ::GNSSDecoderState; approximate_year::Integer) =
-    header
-
+# Every GPS, Galileo and BDS message carries header records, whether RINEX
+# 3.05 has a record for its ephemeris or not: the records are the same
+# whichever message broadcast them.
 function add_header_records!(
     header::RinexNavHeader,
-    decoder::GNSSDecoderState{<:Union{GPSData,GalileoData,BeiDouData}};
+    decoder::GNSSDecoderState;
     approximate_year::Integer,
 )
     for correction in ionospheric_corrections(decoder)
@@ -257,8 +256,9 @@ end
 # satellite they were transmitted.
 ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
 
-# Klobuchar (GPS, BDS) and NeQuick-G (Galileo) coefficients the satellite has
-# broadcast, as GNSSDecoder reads them: a whole set or none.
+# Klobuchar (GPS, BDS D1/D2) and NeQuick-G (Galileo) coefficients the satellite
+# has broadcast, as GNSSDecoder reads them: a whole set or none. RINEX 3.05 has
+# no record for the BDGIM coefficients of the BDS B-CNAV messages.
 function klobuchar_corrections(decoder, alpha, beta; kwargs...)
     parameters = get_klobuchar_parameters(decoder)
     isnothing(parameters) && return IonosphericCorrection[]
@@ -300,7 +300,9 @@ header_week(decoder, week) =
 const UTC_CORRECTION_TYPES = Dict('G' => "GPUT", 'E' => "GAUT", 'C' => "BDUT")
 
 # The system's offset from UTC, and Galileo's from GPS time, GAGP since RINEX
-# 3.04, which retired the GPGA label for the same value.
+# 3.04, which retired the GPGA label for the same value. RINEX 3.05 records
+# the linear polynomial only, so the A_2 of the CNAV-family messages, a drift
+# rate of at most 2^-53 s/s², is left out.
 function time_system_corrections(decoder, approximate_year)
     corrections = TimeSystemCorrection[]
     utc = get_utc_parameters(decoder; approximate_year)
