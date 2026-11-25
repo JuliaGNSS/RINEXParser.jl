@@ -646,14 +646,25 @@ end
             WN_ot = GPS_WEEK,
             WN_LSF = 2185,
             leap...,
+            # GPS time less Galileo time, ID 1 naming Galileo (IS-GPS-705).
+            GGTO_ID = 1,
+            A_0GGTO = 1.0e-9,
+            A_1GGTO = 2.0e-15,
+            A_2GGTO = 0.0,
+            t_GGTO = 345600,
+            WN_GGTO = GPS_WEEK,
         ),
     )
     @test !has_rinex_ephemeris(l5)
     header = add_header_records!(RinexNavHeader(), l5; approximate_year = YEAR)
     @test [c.type for c in header.ionospheric_corrections] == ["GPSA", "GPSB"]
-    utc = only(header.time_system_corrections)
+    utc, ggto = header.time_system_corrections
     @test (utc.type, utc.a0, utc.reference_time, utc.reference_week) ==
           ("GPUT", -9.3132257462e-10, 518400, GPS_WEEK)
+    # GAGP is Galileo less GPS time, so GPS's GGTO is written negated (RINEX
+    # 3.05 Table A5: a0 = -A0GGTO, a1 = -A1GGTO).
+    @test (ggto.type, ggto.a0, ggto.a1, ggto.reference_time, ggto.reference_week) ==
+          ("GAGP", -1.0e-9, -2.0e-15, 345600, GPS_WEEK)
     leap = header.leap_seconds
     @test (leap.count, leap.week, leap.day, leap.time_system) == (18, 2185, 7, "")
 
@@ -683,4 +694,40 @@ end
     @test (utc.type, utc.reference_time, utc.reference_week) == ("BDUT", 518400, BDT_WEEK)
     leap = header.leap_seconds
     @test (leap.count, leap.week, leap.day, leap.time_system) == (4, BDT_WEEK + 3, 2, "BDT")
+end
+
+@testset "Galileo's own GGTO is written over GPS's" begin
+    # Galileo's own offset to GPS time and the one GPS CNAV broadcasts toward
+    # Galileo are both GAGP: Galileo's is written, whichever decoder comes last.
+    galileo = decoder_with(
+        GalileoE1B(),
+        24,
+        galileo_inav_data(;
+            A_0G = 1.8626451492e-9,
+            A_1G = 8.8817841970e-16,
+            t_0G = 5.184e5,
+            WN_0G = 12,
+        ),
+    )
+    gps = decoder_with(
+        GPSL5I(),
+        3,
+        GNSSDecoder.GPSCNAVData(;
+            WN = GPS_WEEK,
+            TOW = GPS_TOW,
+            GGTO_ID = 1,
+            A_0GGTO = 1.0e-9,
+            A_1GGTO = 2.0e-15,
+            A_2GGTO = 0.0,
+            t_GGTO = 345600,
+            WN_GGTO = GPS_WEEK + 1,
+        ),
+    )
+    for decoders in ((galileo, gps), (gps, galileo))
+        header = RinexNavHeader()
+        foreach(d -> add_header_records!(header, d; approximate_year = YEAR), decoders)
+        gagp = only(filter(c -> c.type == "GAGP", header.time_system_corrections))
+        @test (gagp.a0, gagp.reference_week, gagp.satellite_id) ==
+              (1.8626451492e-9, GPS_WEEK, "E24")
+    end
 end

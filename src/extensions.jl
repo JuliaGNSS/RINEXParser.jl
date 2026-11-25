@@ -56,9 +56,10 @@ seconds. Available with `using GNSSDecoder, GNSSSignals`.
 
 Every GPS, Galileo and BDS message gives the records it broadcasts, also one
 RINEX 3.05 has no ephemeris record for: GPS CNAV and CNAV-2 the Klobuchar
-coefficients, the UTC offset and the leap seconds, and the BDS B-CNAV
-messages the UTC offset and the leap seconds. Their BDGIM coefficients and
-the drift rate `A_2` of their UTC offsets have no RINEX 3.05 field.
+coefficients, the UTC offset, the leap seconds and an offset to Galileo time,
+and the BDS B-CNAV messages the UTC offset and the leap seconds. Their BDGIM
+coefficients, the drift rate `A_2` of their offsets and BDS's offsets to GPS
+and Galileo time have no RINEX 3.05 field.
 
 These are broadcast far less often than the ephemerides - GPS sends them
 once every 12.5 minutes - so a writer collects them from every decoder
@@ -70,10 +71,11 @@ until the header is written:
 
 A time-system correction names the satellite that broadcast it. A record
 replaces one of the same type - for BDS, of the same type, time mark and
-satellite - so the latest broadcast is the one written. Of the leap seconds,
-the record counted in GPS time is kept over BDS's, which counts BDT, and a
-record announcing the next leap-second event over one that does not, as some
-parsers require it.
+satellite - so the latest broadcast is the one written, except that for GAGP
+Galileo's own offset to GPS time is kept over the one GPS CNAV and CNAV-2
+broadcast toward Galileo. Of the leap seconds, the record counted in GPS time
+is kept over BDS's, which counts BDT, and a record announcing the next
+leap-second event over one that does not, as some parsers require it.
 
 `approximate_year` is the one [`rinex_ephemeris`](@ref) takes. GNSSDecoder
 resolves the reference weeks that are broadcast truncated against the
