@@ -68,11 +68,12 @@ until the header is written:
     foreach(decoder -> add_header_records!(header, decoder; approximate_year), decoders)
     header_written(writer) || set_header!(writer, header)
 
-A record replaces one of the same type - for BDS, of the same type, time
-mark and satellite - so the latest broadcast is the one written. Of the
-leap seconds, the record counted in GPS time is kept over BDS's, which
-counts BDT, and a record announcing the next leap-second event over one that
-does not, as some parsers require it.
+A time-system correction names the satellite that broadcast it. A record
+replaces one of the same type - for BDS, of the same type, time mark and
+satellite - so the latest broadcast is the one written. Of the leap seconds,
+the record counted in GPS time is kept over BDS's, which counts BDT, and a
+record announcing the next leap-second event over one that does not, as some
+parsers require it.
 
 `approximate_year` is the one [`rinex_ephemeris`](@ref) takes. GNSSDecoder
 resolves the reference weeks that are broadcast truncated against the

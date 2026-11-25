@@ -408,6 +408,50 @@ end
     @test_throws ArgumentError LeapSeconds(4; day = 7, time_system = "BDT")
 end
 
+@testset "a time system correction names the satellite that broadcast it" begin
+    corrections = [
+        TimeSystemCorrection(
+            "GAUT",
+            3.7252902985e-9,
+            5.329070518e-15,
+            345600,
+            1849;
+            satellite_id = "E10",
+        ),
+        TimeSystemCorrection(
+            "SBUT",
+            1.3317912817e-7,
+            1.07469589e-13,
+            552960,
+            1025;
+            satellite_id = "EGNOS",
+        ),
+        TimeSystemCorrection("GPUT", 4.5110937208e-9, 7.105427358e-15, 372608, 1849),
+    ]
+    lines = written_lines(
+        RinexNavWriter,
+        RinexNavHeader(; time_system_corrections = corrections),
+    ) do writer
+        write_ephemeris!(writer, gps_eph)
+    end
+    records = filter(l -> label(l) == "TIME SYSTEM CORR", lines)
+    # 1X,A5 after the reference week (Table A5), right-aligned; blank without
+    # one.
+    @test [content(l)[51:end] for l in records] == ["   E10", " EGNOS", ""]
+    @test content(records[1]) == "GAUT  3.7252902985E-09 5.329070518E-15 345600 1849   E10"
+    # It holds five columns.
+    @test_throws ArgumentError written_lines(
+        RinexNavWriter,
+        RinexNavHeader(;
+            time_system_corrections = [
+                TimeSystemCorrection("GAUT", 0.0, 0.0, 0, 0; satellite_id = "E10 x5"),
+            ],
+        ),
+    ) do writer
+        write_ephemeris!(writer, gps_eph)
+    end
+end
+
 @testset "ephemerides of different weeks are different records" begin
     # `toe` is a second of the week and the issue of data a counter that
     # wraps, so neither separates two ephemerides a week apart.
