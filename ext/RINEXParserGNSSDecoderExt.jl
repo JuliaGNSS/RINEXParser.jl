@@ -22,7 +22,7 @@ using GNSSDecoder:
     get_range_accuracy,
     get_signal_type,
     get_utc_parameters
-using GNSSSignals: GalileoE5bI, GPST
+using GNSSSignals: GalileoE5bI, GPST, GST
 import RINEXParser: rinex_ephemeris, has_rinex_ephemeris, add_header_records!
 using RINEXParser:
     RINEXParser,
@@ -236,7 +236,7 @@ function add_header_records!(
         replace_record!(header.ionospheric_corrections, correction, ionospheric_key)
     end
     for correction in time_system_corrections(decoder, approximate_year)
-        replace_record!(header.time_system_corrections, correction, c -> c.type)
+        keep_preferred!(header.time_system_corrections, correction)
     end
     leap_seconds = broadcast_leap_seconds(decoder, approximate_year)
     preferred_leap_seconds(header.leap_seconds, leap_seconds) &&
@@ -255,6 +255,23 @@ end
 # BDS broadcasts several sets a day, told apart by when and by which
 # satellite they were transmitted.
 ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
+
+# A time-system correction replaces the one of its type only if it is at least
+# as preferable. For GAGP, Galileo's own GGTO is preferred over the one GPS
+# CNAV and CNAV-2 broadcast toward Galileo, as PositionVelocityTime prefers it:
+# its accuracy is the one an ICD specifies.
+function keep_preferred!(corrections, correction)
+    index = findfirst(c -> c.type == correction.type, corrections)
+    isnothing(index) && return push!(corrections, correction)
+    preference(correction) >= preference(corrections[index]) &&
+        (corrections[index] = correction)
+    corrections
+end
+preference(correction) = is_galileo_ggto(correction)
+is_galileo_ggto(correction) =
+    correction.type == "GAGP" &&
+    !isnothing(correction.satellite_id) &&
+    startswith(correction.satellite_id, 'E')
 
 # The satellite a header record was broadcast by, as RINEX names it.
 broadcasting_satellite(decoder) =
@@ -306,7 +323,8 @@ const UTC_CORRECTION_TYPES = Dict('G' => "GPUT", 'E' => "GAUT", 'C' => "BDUT")
 # The system's offset from UTC, and Galileo's from GPS time, GAGP since RINEX
 # 3.04, which retired the GPGA label for the same value. RINEX 3.05 records
 # the linear polynomial only, so the A_2 of the CNAV-family messages, a drift
-# rate of at most 2^-53 s/s², is left out.
+# rate of at most 2^-53 s/s², is left out. BDS broadcasts its offsets to GPS
+# and Galileo time too, which RINEX 3.05 has no label for.
 function time_system_corrections(decoder, approximate_year)
     corrections = TimeSystemCorrection[]
     utc = get_utc_parameters(decoder; approximate_year)
@@ -337,13 +355,19 @@ end
 
 # GAGP is Galileo minus GPS time. GNSSDecoder states an offset as the
 # broadcasting system's time minus the target's, so Galileo's GGTO toward GPS
-# time is written as broadcast.
+# time is written as broadcast and GPS CNAV's and CNAV-2's toward Galileo time
+# negated, as RINEX 3.05 Table A5 says (a0 = -A0GGTO, a1 = -A1GGTO).
 function galileo_gps_time_offset(decoder)
     satellite_system = satellite_system_of(decoder)
     satellite_system == 'E' && return gagp_correction(
         decoder,
         get_inter_system_time_offset_parameters(decoder, GPST()),
         1,
+    )
+    satellite_system == 'G' && return gagp_correction(
+        decoder,
+        get_inter_system_time_offset_parameters(decoder, GST()),
+        -1,
     )
     nothing
 end
