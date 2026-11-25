@@ -90,10 +90,16 @@ IonosphericCorrection(type, parameters; time_mark = nothing, prn = nothing) =
     IonosphericCorrection(type, parameters, time_mark, prn)
 
 """
-    TimeSystemCorrection(type, a0, a1, reference_time, reference_week)
+    TimeSystemCorrection(type, a0, a1, reference_time, reference_week;
+        satellite_id = nothing)
 
 Time system correction header record, e.g. GPS-to-UTC as
-`TimeSystemCorrection("GPUT", a0, a1, t_ot, week)`.
+`TimeSystemCorrection("GPUT", a0, a1, t_ot, week; satellite_id = "G10")`.
+
+`satellite_id` names the source of the correction (RINEX 3.05 Table A5): the
+satellite that broadcast it as its satellite identifier, `"G10"`, or for an
+SBAS time difference from message type 17 `"EGNOS"`, `"WAAS"` or `"MSAS"`, up
+to five characters. Without it the field is blank.
 """
 struct TimeSystemCorrection
     type::String
@@ -101,7 +107,17 @@ struct TimeSystemCorrection
     a1::Float64
     reference_time::Int
     reference_week::Int
+    satellite_id::Union{Nothing,String}
 end
+TimeSystemCorrection(type, a0, a1, reference_time, reference_week; satellite_id = nothing) =
+    TimeSystemCorrection(
+        type,
+        a0,
+        a1,
+        reference_time,
+        reference_week,
+        isnothing(satellite_id) ? nothing : String(satellite_id),
+    )
 
 """
     RinexNavHeader(; kwargs...)
@@ -535,6 +551,11 @@ function check_nav_header(header::RinexNavHeader)
     end
     for corr in header.time_system_corrections
         check_header_field(corr.type, 4, "The type of a time system correction")
+        isnothing(corr.satellite_id) || check_header_field(
+            corr.satellite_id,
+            5,
+            "The satellite ID of a time system correction",
+        )
     end
     nothing
 end
@@ -591,7 +612,11 @@ function write_nav_header(writer::RinexNavWriter)
             Printf.format(FMT_E17_10, corr.a0) *
             Printf.format(FMT_E16_9, corr.a1) *
             lpad(corr.reference_time, 7) *
-            lpad(corr.reference_week, 5)
+            lpad(corr.reference_week, 5) *
+            # `1X,A5`, right-aligned as Fortran writes a shorter string, and
+            # blank where the record does not name its source.
+            " " *
+            lpad(something(corr.satellite_id, ""), 5)
         header_line(io, content, "TIME SYSTEM CORR")
     end
     if !isnothing(header.leap_seconds)

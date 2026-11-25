@@ -256,6 +256,10 @@ end
 # satellite they were transmitted.
 ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
 
+# The satellite a header record was broadcast by, as RINEX names it.
+broadcasting_satellite(decoder) =
+    RINEXParser.satellite_id(satellite_system_of(decoder), decoder.prn)
+
 # Klobuchar (GPS, BDS D1/D2) and NeQuick-G (Galileo) coefficients the satellite
 # has broadcast, as GNSSDecoder reads them: a whole set or none. RINEX 3.05 has
 # no record for the BDGIM coefficients of the BDS B-CNAV messages.
@@ -321,7 +325,8 @@ function time_system_corrections(decoder, approximate_year)
                 utc.A_0,
                 utc.A_1,
                 reference_time,
-                header_week(decoder, reference_week),
+                header_week(decoder, reference_week);
+                satellite_id = broadcasting_satellite(decoder),
             ),
         )
     end
@@ -350,7 +355,8 @@ function gagp_correction(decoder, offset, sign)
         sign * offset.A_0,
         sign * offset.A_1,
         something(offset.t_0),
-        header_week(decoder, something(offset.WN_0)),
+        header_week(decoder, something(offset.WN_0));
+        satellite_id = broadcasting_satellite(decoder),
     )
 end
 

@@ -446,6 +446,8 @@ gps_page_18(; kwargs...) = gps_lnav_data(;
           (1.0244548321e-8, 2.2351741791e-8, -5.9604644775e-8, -1.1920928955e-7)
     utc = only(header.time_system_corrections)
     @test utc.type == "GPUT"
+    # It names the satellite it was broadcast by.
+    @test utc.satellite_id == "G13"
     @test utc.a0 == -9.3132257462e-10
     # The reference week is broadcast in 8 bits (76 is week 2124 mod 256),
     # but RINEX wants the continuous one.
