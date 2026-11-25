@@ -696,9 +696,21 @@ end
     @test (leap.count, leap.week, leap.day, leap.time_system) == (4, BDT_WEEK + 3, 2, "BDT")
 end
 
-@testset "Galileo's own GGTO is written over GPS's" begin
+@testset "the newest time system correction is written, and Galileo's GGTO" begin
+    # Two GPS satellites around an upload, one still broadcasting the older UTC
+    # set: the newer reference epoch is written, whichever decoder comes last.
+    older = decoder_with(GPSL1CA(), 13, gps_page_18())
+    newer = decoder_with(GPSL1CA(), 5, gps_page_18(; t_ot = 61440, WN_t = 77))
+    for decoders in ((older, newer), (newer, older))
+        header = RinexNavHeader()
+        foreach(d -> add_header_records!(header, d; approximate_year = YEAR), decoders)
+        utc = only(header.time_system_corrections)
+        @test (utc.reference_week, utc.reference_time, utc.satellite_id) ==
+              (GPS_WEEK + 1, 61440, "G05")
+    end
+
     # Galileo's own offset to GPS time and the one GPS CNAV broadcasts toward
-    # Galileo are both GAGP: Galileo's is written, whichever decoder comes last.
+    # Galileo are both GAGP: Galileo's is written, even where GPS's is newer.
     galileo = decoder_with(
         GalileoE1B(),
         24,
