@@ -244,8 +244,9 @@ function add_header_records!(
     header
 end
 
-# A record replaces the one of the same `key`, so the latest broadcast is the
-# one written.
+# An ionospheric record replaces the one of the same `key`. The coefficients
+# carry no reference epoch to tell the newer set by, so the one collected last
+# is written.
 function replace_record!(records, record, key)
     index = findfirst(r -> key(r) == key(record), records)
     isnothing(index) ? push!(records, record) : (records[index] = record)
@@ -257,9 +258,13 @@ end
 ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
 
 # A time-system correction replaces the one of its type only if it is at least
-# as preferable. For GAGP, Galileo's own GGTO is preferred over the one GPS
-# CNAV and CNAV-2 broadcast toward Galileo, as PositionVelocityTime prefers it:
-# its accuracy is the one an ICD specifies.
+# as preferable, so the record written does not depend on the order the
+# decoders come in. For GAGP, Galileo's own GGTO is preferred over the one GPS
+# CNAV and CNAV-2 broadcast toward Galileo, whatever their epochs, as
+# PositionVelocityTime prefers it: its accuracy is the one an ICD specifies.
+# Then the later reference epoch is, the newest broadcast; BDS D1/D2 broadcasts
+# no UTC reference epoch, and its record's, zero of the decoder's week, ranks
+# by that week.
 function keep_preferred!(corrections, correction)
     index = findfirst(c -> c.type == correction.type, corrections)
     isnothing(index) && return push!(corrections, correction)
@@ -267,7 +272,8 @@ function keep_preferred!(corrections, correction)
         (corrections[index] = correction)
     corrections
 end
-preference(correction) = is_galileo_ggto(correction)
+preference(correction) =
+    (is_galileo_ggto(correction), correction.reference_week, correction.reference_time)
 is_galileo_ggto(correction) =
     correction.type == "GAGP" &&
     !isnothing(correction.satellite_id) &&
