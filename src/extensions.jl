@@ -54,6 +54,12 @@ D1/D2, NeQuick-G for Galileo), the time-system corrections (each
 constellation's offset to UTC, and Galileo's to GPS time) and the leap
 seconds. Available with `using GNSSDecoder, GNSSSignals`.
 
+Every GPS, Galileo and BDS message gives the records it broadcasts, also one
+RINEX 3.05 has no ephemeris record for: GPS CNAV and CNAV-2 the Klobuchar
+coefficients, the UTC offset and the leap seconds, and the BDS B-CNAV
+messages the UTC offset and the leap seconds. Their BDGIM coefficients and
+the drift rate `A_2` of their UTC offsets have no RINEX 3.05 field.
+
 These are broadcast far less often than the ephemerides - GPS sends them
 once every 12.5 minutes - so a writer collects them from every decoder
 until the header is written:
