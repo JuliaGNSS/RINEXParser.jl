@@ -90,33 +90,28 @@ function observation_code(type::Char, signal::AbstractGNSSSignal)
     type * code
 end
 
-# The GNSSSignals time system of each RINEX time-system code.
-const TIME_SYSTEMS = Dict(
-    "GPS" => GNSSSignals.GPST(),
-    "GAL" => GNSSSignals.GST(),
-    "BDT" => GNSSSignals.BDT(),
-)
-
+# The GNSSSignals time system of each RINEX time-system code, and the code of
+# each time system, one branch or method per system, so that a result infers
+# as one of the three types rather than as the abstract TimeSystem.
 function gnss_time_system(code::AbstractString)
-    get(TIME_SYSTEMS, code) do
-        throw(
-            ArgumentError(
-                "GNSSSignals has no time system for the RINEX time system \"$code\"; " *
-                "the ones it has are " *
-                join(sort!(collect(keys(TIME_SYSTEMS))), ", "),
-            ),
-        )
-    end
+    code == "GPS" && return GNSSSignals.GPST()
+    code == "GAL" && return GNSSSignals.GST()
+    code == "BDT" && return GNSSSignals.BDT()
+    throw(
+        ArgumentError(
+            "GNSSSignals has no time system for the RINEX time system \"$code\"; " *
+            "the ones it has are BDT, GAL, GPS",
+        ),
+    )
 end
 # Satellite systems or a header: the time system of their epochs.
 gnss_time_system(satellite_systems) = gnss_time_system(time_system(satellite_systems))
 
-function time_system(time_system::TimeSystem)
-    for (code, candidate) in TIME_SYSTEMS
-        candidate == time_system && return code
-    end
+time_system(::GNSSSignals.GPST) = "GPS"
+time_system(::GNSSSignals.GST) = "GAL"
+time_system(::GNSSSignals.BDT) = "BDT"
+time_system(time_system::TimeSystem) =
     throw(ArgumentError("The time system $time_system has no RINEX time-system code here"))
-end
 
 epoch_time(time_system::TimeSystem; week::Integer, time_of_week::Real) =
     epoch_time(RINEXParser.time_system(time_system); week, time_of_week)
