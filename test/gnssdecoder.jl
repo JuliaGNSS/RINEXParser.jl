@@ -499,7 +499,7 @@ end
     # arrived on, which RINEX makes mandatory for BDS alone: the satellite,
     # and the hour of the day as a letter. Second 345665 of a BDT week is
     # 00h-01h of its fifth day, so `A`.
-    @test all(c -> c.sv_id == 21 && c.time_mark == 'A', iono)
+    @test all(c -> c.prn == 21 && c.time_mark == 'A', iono)
     # Several sets a day are told apart by when and by whom they were sent,
     # so another satellite's set is a record of its own.
     add_header_records!(header, decoder_with(BeiDouB1I(), 22, data))

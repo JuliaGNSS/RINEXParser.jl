@@ -343,7 +343,7 @@ end
         "BDSA",
         (1.0, 0.0, 0.0, 0.0);
         time_mark = 'Y',
-        sv_id = 6,
+        prn = 6,
     )
     # Optional for the other constellations, which keep working without.
     @test IonosphericCorrection("GPSA", (1.0, 0.0, 0.0, 0.0)).time_mark === nothing
@@ -355,7 +355,7 @@ end
                 "BDSA",
                 (1.1176e-8, 2.9802e-8, -4.1723e-7, 4.7684e-7);
                 time_mark = 'A',
-                sv_id = 6,
+                prn = 6,
             ),
         ],
         # A BDS file counts the leap-second week from the BDT epoch, which

@@ -88,7 +88,7 @@ end
         "BDSA",
         (1.0, 2.0, 3.0, 4.0);
         time_mark = ionosphere_time_mark(345665),
-        sv_id = 21,
+        prn = 21,
     ).time_mark == 'A'
 end
 
