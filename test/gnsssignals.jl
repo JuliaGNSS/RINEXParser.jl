@@ -60,6 +60,10 @@ end
     @test gnss_time_system("GAL") == GNSSSignals.GST()
     @test gnss_time_system("BDT") == GNSSSignals.BDT()
     @test_throws ArgumentError gnss_time_system("GLO")
+    # One of the three types, inferred so, rather than the abstract TimeSystem.
+    @test only(Base.return_types(gnss_time_system, (String,))) ==
+          Union{GNSSSignals.GPST,GNSSSignals.GST,GNSSSignals.BDT}
+    @test (@inferred time_system(GNSSSignals.GST())) == "GAL"
     # Of the epochs of a file: GPS time for a mixed one.
     @test gnss_time_system(['C']) == GNSSSignals.BDT()
     @test gnss_time_system(['C', 'E']) == GNSSSignals.GPST()
