@@ -1,5 +1,5 @@
 """
-    IonosphericCorrection(type, parameters; time_mark = nothing, sv_id = nothing)
+    IonosphericCorrection(type, parameters; time_mark = nothing, prn = nothing)
 
 Ionospheric correction header record, e.g. Klobuchar parameters as
 `IonosphericCorrection("GPSA", (α0, α1, α2, α3))` and
@@ -11,19 +11,20 @@ Galileo's NeQuick record carries three coefficients, `(ai0, ai1, ai2)`, and
 its fourth field is a spare written blank. A fourth value of zero, passed
 for that spare, is accepted and dropped.
 
-`time_mark` and `sv_id` say when the parameters were transmitted and by
-which satellite. The mark is the hour of the day of the transmission time as
-a letter, `'A'` for 00h-01h through `'X'` for 23h-24h. RINEX 3.05 Table A5
-makes both **mandatory for BDS** - a constellation broadcasting several sets
-a day, whose readers need to tell them apart - and optional elsewhere, so a
-`"BDSA"` or `"BDSB"` record without them is rejected.
+`time_mark` and `prn` say when the parameters were transmitted and by
+which satellite, the SV ID of the record. The mark is the hour of the day of
+the transmission time as a letter, `'A'` for 00h-01h through `'X'` for
+23h-24h. RINEX 3.05 Table A5 makes both **mandatory for BDS** - a
+constellation broadcasting several sets a day, whose readers need to tell
+them apart - and optional elsewhere, so a `"BDSA"` or `"BDSB"` record without
+them is rejected.
 """
 struct IonosphericCorrection
     type::String
     parameters::Union{NTuple{3,Float64},NTuple{4,Float64}}
     time_mark::Union{Nothing,Char}
-    sv_id::Union{Nothing,Int}
-    function IonosphericCorrection(type, parameters, time_mark, sv_id)
+    prn::Union{Nothing,Int}
+    function IonosphericCorrection(type, parameters, time_mark, prn)
         type = String(type)
         type in IONOSPHERIC_CORRECTION_TYPES || throw(
             ArgumentError(
@@ -41,24 +42,24 @@ struct IonosphericCorrection
                 ),
             )
         end
-        if !isnothing(sv_id)
-            0 < sv_id < 100 || throw(
+        if !isnothing(prn)
+            0 < prn < 100 || throw(
                 ArgumentError(
                     "The satellite that transmitted an ionospheric correction is " *
-                    "given by its number, which holds 1-99, not $sv_id",
+                    "given by its number, which holds 1-99, not $prn",
                 ),
             )
         end
-        if startswith(type, "BDS") && (isnothing(time_mark) || isnothing(sv_id))
+        if startswith(type, "BDS") && (isnothing(time_mark) || isnothing(prn))
             throw(
                 ArgumentError(
                     "A BDS ionospheric correction carries the time mark and the " *
                     "satellite number of its transmission, which RINEX 3.05 makes " *
-                    "mandatory for BDS; pass time_mark and sv_id",
+                    "mandatory for BDS; pass time_mark and prn",
                 ),
             )
         end
-        new(type, parameters, time_mark, sv_id)
+        new(type, parameters, time_mark, prn)
     end
 end
 
@@ -85,8 +86,8 @@ function ionospheric_parameters(type, parameters::Tuple)
     )
     NTuple{4,Float64}(parameters)
 end
-IonosphericCorrection(type, parameters; time_mark = nothing, sv_id = nothing) =
-    IonosphericCorrection(type, parameters, time_mark, sv_id)
+IonosphericCorrection(type, parameters; time_mark = nothing, prn = nothing) =
+    IonosphericCorrection(type, parameters, time_mark, prn)
 
 """
     TimeSystemCorrection(type, a0, a1, reference_time, reference_week)
@@ -580,7 +581,7 @@ function write_nav_header(writer::RinexNavWriter)
             # `1X,A1` and `1X,I2`, both blank where the record does not carry
             # them - which only a BDS record cannot be.
             (isnothing(corr.time_mark) ? " "^2 : " " * corr.time_mark) *
-            (isnothing(corr.sv_id) ? "" : " " * lpad(corr.sv_id, 2))
+            (isnothing(corr.prn) ? "" : " " * lpad(corr.prn, 2))
         header_line(io, content, "IONOSPHERIC CORR")
     end
     for corr in header.time_system_corrections

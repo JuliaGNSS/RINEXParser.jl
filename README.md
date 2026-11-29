@@ -106,7 +106,7 @@ end
 - `GalileoEphemeris` and `BeiDouEphemeris` write Galileo I/NAV and F/NAV and
   BDS D1/D2. `galileo_data_sources` and `galileo_sv_health` assemble the
   Galileo bit fields. BDS records are in BDT, and their ionospheric records
-  carry the mandatory `time_mark` and `sv_id`.
+  carry the mandatory `time_mark` and `prn`.
 - `navigation_times` derives a record's week, `toc` and transmission time
   from the broadcast week and seconds of week, across a week crossover too.
 - An ephemeris that repeats a written record is skipped, so every decoded

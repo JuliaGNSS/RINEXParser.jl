@@ -302,7 +302,7 @@ end
 
 # BDS broadcasts several sets a day, told apart by when and by which
 # satellite they were transmitted.
-ionospheric_key(correction) = (correction.type, correction.time_mark, correction.sv_id)
+ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
 
 # Klobuchar (GPS, BDS) and NeQuick (Galileo) coefficients the satellite has
 # broadcast.
@@ -329,7 +329,7 @@ function ionospheric_corrections(data::BeiDouData, prn)
         "BDSA",
         "BDSB";
         time_mark = ionosphere_time_mark(data.SOW),
-        sv_id = prn,
+        prn = prn,
     )
 end
 function ionospheric_corrections(data::GalileoData, prn)
