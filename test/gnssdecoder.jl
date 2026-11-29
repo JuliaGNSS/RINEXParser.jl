@@ -4,16 +4,17 @@
 # GPS week 2124 (the week 10-bit `WN = 76` resolves to around mid-2020) starts on
 # Sunday 2020-09-20; the reference times below are four days into it.
 const GPS_WEEK = 2124
+const YEAR = 2020
 const GPS_TOW = 4 * 86400
 const GPS_TOC = DateTime(2020, 9, 24)
 
-# A GPS LNAV data set carrying every field `is_decoding_completed_for_positioning` requires,
+# A GPS LNAV data set carrying every field the decoder's ephemeris requires,
 # so `rinex_ephemeris` can be checked against hand-computed record values. The orbital
 # elements are a real broadcast set (GPS PRN 5) in the units the decoder stores — angles
 # already scaled from semicircles to radians — so the record values are physically
 # meaningful and a unit slip shows up as an impossible orbit. The subframe 4 page 18
 # ionosphere / UTC parameters are passed in only where a test needs them.
-gps_lnav_data(; kwargs...) = GNSSDecoder.GPSL1CAData(;
+gps_lnav_data(; kwargs...) = GNSSDecoder.GPSLNAVData(;
     last_subframe_id = 3,
     integrity_status_flag = false,
     TOW = 82596,
@@ -28,12 +29,12 @@ gps_lnav_data(; kwargs...) = GNSSDecoder.GPSL1CAData(;
     IODC = 63,
     L2_P_data_flag = false,
     T_GD = -1.071020960808e-8,
-    t_0c = GPS_TOW,
+    t_oc = GPS_TOW,
     a_f0 = -2.989266067743e-5,
     a_f1 = 1.364242052659e-12,
     a_f2 = 0.0,
     # Subframe 2 — ephemeris, part 1
-    IODE_Sub_2 = 63,
+    IODE_subframe2 = 63,
     C_rs = -4.49375e1,
     Δn = 5.19633e-9,           # rad/s
     M_0 = 2.79930,             # rad
@@ -41,7 +42,7 @@ gps_lnav_data(; kwargs...) = GNSSDecoder.GPSL1CAData(;
     e = 5.172203877009e-3,
     C_us = 7.340684533119e-6,
     sqrt_A = 5.1535496521e3,
-    t_0e = GPS_TOW,
+    t_oe = GPS_TOW,
     fit_interval = false,
     AODO = 0,
     # Subframe 3 — ephemeris, part 2
@@ -52,8 +53,8 @@ gps_lnav_data(; kwargs...) = GNSSDecoder.GPSL1CAData(;
     C_rc = 2.330625e2,
     ω = 0.577340,              # rad
     Ω_dot = -8.29275e-9,       # rad/s
-    IODE_Sub_3 = 63,
-    i_dot = -2.23225e-10,      # rad/s
+    IODE_subframe3 = 63,
+    IDOT = -2.23225e-10,      # rad/s
     kwargs...,
 )
 
@@ -112,11 +113,11 @@ beidou_dnav_data(; kwargs...) = GNSSDecoder.BeiDouDNAVData(;
     SatH1 = false,
     AODE = 1,
     AODC = 1,
-    t_0c = BDT_SOW,
-    t_0e = BDT_SOW,
-    a_f0 = -2.229036763310e-4,
-    a_f1 = 1.396483990392e-11,
-    a_f2 = 0.0,
+    t_oc = BDT_SOW,
+    t_oe = BDT_SOW,
+    a_0 = -2.229036763310e-4,
+    a_1 = 1.396483990392e-11,
+    a_2 = 0.0,
     T_GD1 = -1.100000000000e-8,
     T_GD2 = -1.170000000000e-8,
     sqrt_A = 5.282622100830e3,
@@ -127,7 +128,7 @@ beidou_dnav_data(; kwargs...) = GNSSDecoder.BeiDouDNAVData(;
     Ω_0 = -2.204464371371,
     Ω_dot = -2.157608862158e-9,
     i_0 = 9.626440735042e-1,
-    i_dot = -3.239297798064e-10,
+    IDOT = -3.239297798064e-10,
     C_uc = -1.019053161144e-5,
     C_us = 6.938725709915e-6,
     C_rc = 1.755781250000e2,
@@ -137,24 +138,42 @@ beidou_dnav_data(; kwargs...) = GNSSDecoder.BeiDouDNAVData(;
     kwargs...,
 )
 
+# The orbit and clock of a record are those the message broadcast, to the bit:
+# taken from GNSSDecoder's normalised ephemeris, which holds the semi-major axis
+# rather than its root, they must still read as the raw fields.
+function broadcast_orbit_and_clock(eph, data, epochs_and_clock)
+    t_oe, t_oc, a_0, a_1, a_2, idot = epochs_and_clock
+    (eph.sqrt_a, eph.e, eph.m0, eph.deltan, eph.omega0, eph.omegadot, eph.omega) ===
+    (data.sqrt_A, data.e, data.M_0, data.Δn, data.Ω_0, data.Ω_dot, data.ω) &&
+        (eph.i0, eph.crs, eph.crc, eph.cus, eph.cuc, eph.cis, eph.cic) ===
+        (data.i_0, data.C_rs, data.C_rc, data.C_us, data.C_uc, data.C_is, data.C_ic) &&
+        (eph.toe, eph.af0, eph.af1, eph.af2, eph.idot) == (t_oe, a_0, a_1, a_2, idot)
+end
+
 # A decoder state holding `data` as validated navigation data.
-decoder_with(signal, prn, data) = GNSSDecoder.GNSSDecoderState(
-    GNSSDecoderState(signal, prn);
-    data,
-    raw_data = data,
-    num_bits_after_valid_syncro_sequence = 0,
-)
+decoder_with(signal, prn, data) =
+    GNSSDecoder.GNSSDecoderState(GNSSDecoderState(signal, prn); data, raw_data = data)
 
 @testset "GPS LNAV ephemeris record" begin
     decoder = decoder_with(GPSL1CA(), 13, gps_lnav_data())
-    @test is_decoding_completed_for_positioning(decoder)
-    eph = rinex_ephemeris(decoder; week = GPS_WEEK)
+    # A record needs the complete ephemeris, not the time anchor positioning
+    # needs as well, which this decoder has never had.
+    @test !isnothing(get_broadcast_ephemeris(decoder))
+    @test !has_positioning_data(decoder)
+    eph = rinex_ephemeris(decoder; approximate_year = YEAR)
     @test eph isa GPSEphemeris
     @test eph.prn == 13
-    # The 10-bit broadcast week leaves the cycle to the caller, so a GPS
-    # decoder needs the continuous week given.
-    @test_throws ArgumentError rinex_ephemeris(decoder)
+    d = decoder.data
+    @test broadcast_orbit_and_clock(
+        eph,
+        d,
+        (d.t_oe, d.t_oc, d.a_f0, d.a_f1, d.a_f2, d.IDOT),
+    )
+    # The 10-bit broadcast week leaves the cycle to the year of the
+    # observation, which every decoder is given.
+    @test_throws UndefKeywordError rinex_ephemeris(decoder)
     @test eph.week == GPS_WEEK
+    @test rinex_ephemeris(decoder; approximate_year = 2001).week == GPS_WEEK - 1024
     @test eph.toc == GPS_TOC
     # Clock polynomial and group delay pass through unscaled.
     @test eph.af0 == -2.989266067743e-5
@@ -192,16 +211,16 @@ decoder_with(signal, prn, data) = GNSSDecoder.GNSSDecoderState(
     # hours.
     @test eph.fit_interval == 4.0
     extended = decoder_with(GPSL1CA(), 13, gps_lnav_data(; fit_interval = true))
-    @test rinex_ephemeris(extended; week = GPS_WEEK).fit_interval == 6.0
+    @test rinex_ephemeris(extended; approximate_year = YEAR).fit_interval == 6.0
     # An unhealthy satellite's 6-bit health word is written as the number it
     # encodes.
     unhealthy = decoder_with(GPSL1CA(), 13, gps_lnav_data(; sv_health = 0b111111))
-    @test rinex_ephemeris(unhealthy; week = GPS_WEEK).sv_health == 63
+    @test rinex_ephemeris(unhealthy; approximate_year = YEAR).sv_health == 63
     # User range accuracy across both segments of IS-GPS-200 Table 20-I, and
     # the index that means no prediction is available.
     accuracy(index) = rinex_ephemeris(
         decoder_with(GPSL1CA(), 13, gps_lnav_data(; URA_index = index));
-        week = GPS_WEEK,
+        approximate_year = YEAR,
     ).sv_accuracy
     @test accuracy(6) == 16.0
     @test accuracy(7) == 32.0
@@ -218,9 +237,14 @@ end
 @testset "a message that is not complete has no record" begin
     # A partially decoded message would write zeros into the record.
     partial = decoder_with(GPSL1CA(), 13, gps_lnav_data(; sqrt_A = nothing))
-    @test !is_decoding_completed_for_positioning(partial)
-    @test isnothing(rinex_ephemeris(partial; week = GPS_WEEK))
-    @test isnothing(rinex_ephemeris(GNSSDecoderState(GalileoE1B(), 24)))
+    @test isnothing(get_broadcast_ephemeris(partial))
+    @test isnothing(rinex_ephemeris(partial; approximate_year = YEAR))
+    @test isnothing(
+        rinex_ephemeris(GNSSDecoderState(GalileoE1B(), 24); approximate_year = YEAR),
+    )
+    # And without a decoded week a record cannot be dated.
+    weekless = decoder_with(GalileoE1B(), 24, galileo_inav_data(; WN = nothing))
+    @test isnothing(rinex_ephemeris(weekless; approximate_year = YEAR))
     # It will have one once it is complete.
     @test has_rinex_ephemeris(partial)
     @test has_rinex_ephemeris(GNSSDecoderState(GalileoE1B(), 24))
@@ -231,8 +255,8 @@ end
     # reference times at zero of that week. The record carries the week of
     # `toe`, and the transmission time on that week's count.
     ahead = rinex_ephemeris(
-        decoder_with(GPSL1CA(), 13, gps_lnav_data(; TOW = 604000, t_0e = 0, t_0c = 0));
-        week = GPS_WEEK,
+        decoder_with(GPSL1CA(), 13, gps_lnav_data(; TOW = 604000, t_oe = 0, t_oc = 0));
+        approximate_year = YEAR,
     )
     @test ahead.week == GPS_WEEK + 1
     @test ahead.toc == GPS_TOC + Day(3)
@@ -244,7 +268,8 @@ end
             GalileoE1B(),
             24,
             galileo_inav_data(; TOW = 30, t_0e = 597600.0, t_0c = 597600.0),
-        ),
+        );
+        approximate_year = YEAR,
     )
     @test behind.week == GPS_WEEK - 1
     @test behind.toc == GPS_TOC - Day(11) + Second(597600)
@@ -253,14 +278,19 @@ end
 
 @testset "Galileo ephemeris records" begin
     decoder = decoder_with(GalileoE1B(), 24, galileo_inav_data())
-    eph = rinex_ephemeris(decoder)
+    eph = rinex_ephemeris(decoder; approximate_year = YEAR)
     @test eph isa GalileoEphemeris
     @test eph.prn == 24
+    d = decoder.data
+    @test broadcast_orbit_and_clock(
+        eph,
+        d,
+        (d.t_0e, d.t_0c, d.a_f0, d.a_f1, d.a_f2, d.i_dot),
+    )
     # Galileo's 12-bit week counts from GPS week 1024, so the record's week is
-    # GPS-aligned; the decoded week is the default, and a given one is on
-    # Galileo's own count, as PositionVelocityTime gives it.
+    # GPS-aligned. The week is broadcast whole, so the year is not read.
     @test eph.week == GPS_WEEK
-    @test rinex_ephemeris(decoder; week = GPS_WEEK - 1024) == eph
+    @test rinex_ephemeris(decoder; approximate_year = 2001) == eph
     @test eph.toc == GPS_TOC
     @test eph.iodnav == 37
     @test eph.bgd_e5a_e1 == 2.7939677238e-9
@@ -269,7 +299,7 @@ end
     @test eph.data_sources == 1 + 512
     # The same message decoded from E5b says so: bit 2 instead of bit 0.
     e5b = decoder_with(GalileoE5bI(), 24, galileo_inav_data())
-    @test rinex_ephemeris(e5b).data_sources == 4 + 512
+    @test rinex_ephemeris(e5b; approximate_year = YEAR).data_sources == 4 + 512
     # SISA index 107 falls in the fourth segment of Table 92: 2 m + 0.16 m per
     # step.
     @test eph.sisa ≈ 2.0 + 0.16 * 7
@@ -291,18 +321,19 @@ end
             E1B_DVS = GNSSDecoder.working_without_guarantee,
         ),
     )
-    @test rinex_ephemeris(degraded).sv_health == 0b011
+    @test rinex_ephemeris(degraded; approximate_year = YEAR).sv_health == 0b011
     e5b_down = decoder_with(
         GalileoE1B(),
         24,
         galileo_inav_data(; E5b_SHS = GNSSDecoder.signal_out_of_service),
     )
-    @test rinex_ephemeris(e5b_down).sv_health == 0b010_000_000
+    @test rinex_ephemeris(e5b_down; approximate_year = YEAR).sv_health == 0b010_000_000
 
     # Signal-in-space accuracy across every segment of the table, plus the
     # two ranges that mean no prediction is available.
     sisa(index) = rinex_ephemeris(
-        decoder_with(GalileoE1B(), 24, galileo_inav_data(; SISA_E1_E5b = index)),
+        decoder_with(GalileoE1B(), 24, galileo_inav_data(; SISA_E1_E5b = index));
+        approximate_year = YEAR,
     ).sisa
     @test sisa(0) == 0.0
     @test sisa(49) ≈ 0.49
@@ -318,7 +349,9 @@ end
 
 @testset "BeiDou D1 ephemeris record" begin
     decoder = decoder_with(BeiDouB1I(), 21, beidou_dnav_data())
-    eph = rinex_ephemeris(decoder)
+    eph = rinex_ephemeris(decoder; approximate_year = YEAR)
+    d = decoder.data
+    @test broadcast_orbit_and_clock(eph, d, (d.t_oe, d.t_oc, d.a_0, d.a_1, d.a_2, d.IDOT))
     @test eph isa BeiDouEphemeris
     @test eph.prn == 21
     # BDS counts its own weeks from its own origin, so the record's week is
@@ -338,8 +371,10 @@ end
     # range means "use at own risk" and is 8192 m, not the negative accuracy
     # GPS and Galileo report for an accuracy that was never predicted.
     @test eph.sv_accuracy == 2.0
-    accuracy(index) =
-        rinex_ephemeris(decoder_with(BeiDouB1I(), 21, beidou_dnav_data(; URAI = index))).sv_accuracy
+    accuracy(index) = rinex_ephemeris(
+        decoder_with(BeiDouB1I(), 21, beidou_dnav_data(; URAI = index));
+        approximate_year = YEAR,
+    ).sv_accuracy
     @test accuracy(14) == 4096.0
     @test accuracy(15) == 8192.0
 
@@ -348,7 +383,8 @@ end
     # which its `toe` belongs to.
     @test eph.transmission_time == Float64(BDT_SOW + 65)
     rolled = rinex_ephemeris(
-        decoder_with(BeiDouB1I(), 21, beidou_dnav_data(; SOW = 30, t_0e = 604000)),
+        decoder_with(BeiDouB1I(), 21, beidou_dnav_data(; SOW = 30, t_oe = 604000));
+        approximate_year = YEAR,
     )
     @test rolled.transmission_time == 30 + 604800
     @test rolled.week == BDT_WEEK - 1
@@ -363,11 +399,13 @@ end
     # GPS L5 and L2C and BDS B1C broadcast a quasi-Keplerian ephemeris RINEX
     # 3.05 cannot express, so those decoders yield no record.
     for signal in (GPSL5I(), GPSL2CM())
-        @test isnothing(rinex_ephemeris(GNSSDecoderState(signal, 3); week = GPS_WEEK))
+        @test isnothing(
+            rinex_ephemeris(GNSSDecoderState(signal, 3); approximate_year = YEAR),
+        )
         @test !has_rinex_ephemeris(GNSSDecoderState(signal, 3))
     end
-    b1c = decoder_with(BeiDouB1C_D(), 21, GNSSDecoder.BeiDouB1CData())
-    @test isnothing(rinex_ephemeris(b1c))
+    b1c = decoder_with(BeiDouB1C_D(), 21, GNSSDecoder.BeiDouCNAV1Data())
+    @test isnothing(rinex_ephemeris(b1c; approximate_year = YEAR))
     @test !has_rinex_ephemeris(b1c)
     @test has_rinex_ephemeris(GNSSDecoderState(GalileoE5aI(), 24))
     @test has_rinex_ephemeris(GNSSDecoderState(BeiDouB1I(), 21))
@@ -384,10 +422,10 @@ gps_page_18(; kwargs...) = gps_lnav_data(;
     β_1 = 4.9152e4,
     β_2 = -6.5536e4,
     β_3 = -1.9661e5,
-    A_0UTC = -9.3132257462e-10,
-    A_1UTC = -7.1054273576e-15,
-    t_0t = 5.8982e5,
-    WN_0t = 76,
+    A_0 = -9.3132257462e-10,
+    A_1 = -7.1054273576e-15,
+    t_ot = 5.8982e5,
+    WN_t = 76,
     Δt_LS = 18,
     Δt_LSF = 18,
     WN_LSF = 137,
@@ -397,7 +435,7 @@ gps_page_18(; kwargs...) = gps_lnav_data(;
 
 @testset "navigation-header records of GPS" begin
     gps = decoder_with(GPSL1CA(), 13, gps_page_18())
-    header = add_header_records!(RinexNavHeader(), gps; week = GPS_WEEK)
+    header = add_header_records!(RinexNavHeader(), gps; approximate_year = YEAR)
     iono = header.ionospheric_corrections
     @test [c.type for c in iono] == ["GPSA", "GPSB"]
     @test iono[1].parameters ==
@@ -417,28 +455,43 @@ gps_page_18(; kwargs...) = gps_lnav_data(;
 
     # Collected again from the same message, or a newer one, a record is
     # replaced rather than repeated.
-    add_header_records!(header, gps; week = GPS_WEEK)
+    add_header_records!(header, gps; approximate_year = YEAR)
     newer = decoder_with(GPSL1CA(), 5, gps_page_18(; α_0 = 2.0e-8))
-    add_header_records!(header, newer; week = GPS_WEEK)
+    add_header_records!(header, newer; approximate_year = YEAR)
     @test [c.type for c in header.ionospheric_corrections] == ["GPSA", "GPSB"]
     @test header.ionospheric_corrections[1].parameters[1] == 2.0e-8
     @test length(header.time_system_corrections) == 1
 
-    # A satellite that has not sent page 18 yet contributes nothing, and
-    # needs no week for that.
-    empty =
-        add_header_records!(RinexNavHeader(), decoder_with(GPSL1CA(), 13, gps_lnav_data()))
+    # A satellite that has not sent page 18 yet contributes nothing.
+    empty = add_header_records!(
+        RinexNavHeader(),
+        decoder_with(GPSL1CA(), 13, gps_lnav_data());
+        approximate_year = YEAR,
+    )
     @test isempty(empty.ionospheric_corrections)
     @test isempty(empty.time_system_corrections)
     @test isnothing(empty.leap_seconds)
-    # The UTC week cannot be resolved without the cycle of the GPS week.
-    @test_throws ArgumentError add_header_records!(RinexNavHeader(), gps)
+    # Without the decoder's week the truncated weeks cannot be resolved: the
+    # UTC and leap-second records wait for it.
+    weekless = add_header_records!(
+        RinexNavHeader(),
+        decoder_with(GPSL1CA(), 13, gps_page_18(; WN = nothing));
+        approximate_year = YEAR,
+    )
+    @test length(weekless.ionospheric_corrections) == 2
+    @test isempty(weekless.time_system_corrections)
+    @test isnothing(weekless.leap_seconds)
+    @test_throws UndefKeywordError add_header_records!(RinexNavHeader(), gps)
     # A message without header records leaves the header as it was.
-    @test add_header_records!(header, GNSSDecoderState(GPSL5I(), 3)) === header
+    @test add_header_records!(
+        header,
+        GNSSDecoderState(GPSL5I(), 3);
+        approximate_year = YEAR,
+    ) === header
 
     # The header is written as it was collected.
     lines = written_lines(RinexNavWriter, header) do writer
-        write_ephemeris!(writer, rinex_ephemeris(gps; week = GPS_WEEK))
+        write_ephemeris!(writer, rinex_ephemeris(gps; approximate_year = YEAR))
     end
     @test count(l -> label(l) == "IONOSPHERIC CORR", lines) == 2
     @test only(filter(l -> label(l) == "LEAP SECONDS", lines))[1:24] ==
@@ -455,8 +508,8 @@ end
             a_i0 = 4.5e1,
             a_i1 = 1.5625e-2,
             a_i2 = -3.0517578125e-3,
-            A_0UTC = -9.3132257462e-10,
-            A_1UTC = -7.1054273576e-15,
+            A_0 = -9.3132257462e-10,
+            A_1 = -7.1054273576e-15,
             t_0t = 5.184e5,
             WN_0t = 76,
             A_0G = 1.8626451492e-9,
@@ -465,7 +518,7 @@ end
             WN_0G = 12,
         ),
     )
-    header = add_header_records!(RinexNavHeader(), galileo)
+    header = add_header_records!(RinexNavHeader(), galileo; approximate_year = YEAR)
     iono = only(header.ionospheric_corrections)
     @test iono.type == "GAL"
     @test iono.parameters == (4.5e1, 1.5625e-2, -3.0517578125e-3)
@@ -474,12 +527,12 @@ end
     # The UTC week is broadcast in 8 bits and the GGTO week in 6 (12 is week
     # 2124 mod 64); both are written as the continuous week aligned with GPS.
     @test [c.reference_week for c in corrections] == [GPS_WEEK, GPS_WEEK]
-    @test add_header_records!(RinexNavHeader(), galileo; week = GPS_WEEK - 1024).time_system_corrections ==
+    @test add_header_records!(RinexNavHeader(), galileo; approximate_year = 2001).time_system_corrections ==
           corrections
 end
 
 @testset "navigation-header records of BeiDou" begin
-    data = beidou_dnav_data(;
+    broadcast = (;
         α_0 = 1.0244548321e-8,
         α_1 = 2.2351741791e-8,
         α_2 = -5.9604644775e-8,
@@ -491,8 +544,16 @@ end
         A_0UTC = -9.3132257462e-10,
         A_1UTC = -7.1054273576e-15,
         Δt_LS = 4,
+        Δt_LSF = 4,
+        WN_LSF = mod(BDT_WEEK + 3, 256),
+        DN = 2,
     )
-    header = add_header_records!(RinexNavHeader(), decoder_with(BeiDouB1I(), 21, data))
+    data = beidou_dnav_data(; broadcast...)
+    header = add_header_records!(
+        RinexNavHeader(),
+        decoder_with(BeiDouB1I(), 21, data);
+        approximate_year = YEAR,
+    )
     iono = header.ionospheric_corrections
     @test [c.type for c in iono] == ["BDSA", "BDSB"]
     # The BDS ionosphere records carry the transmission the coefficients
@@ -502,7 +563,11 @@ end
     @test all(c -> c.prn == 21 && c.time_mark == 'A', iono)
     # Several sets a day are told apart by when and by whom they were sent,
     # so another satellite's set is a record of its own.
-    add_header_records!(header, decoder_with(BeiDouB1I(), 22, data))
+    add_header_records!(
+        header,
+        decoder_with(BeiDouB1I(), 22, data);
+        approximate_year = YEAR,
+    )
     @test length(header.ionospheric_corrections) == 4
     utc = only(header.time_system_corrections)
     @test utc.type == "BDUT"
@@ -511,41 +576,39 @@ end
     # a blank identifier is read as, and its week and day count from the BDT
     # epoch. Naming the time system is what makes those numbers mean what
     # they say.
-    @test header.leap_seconds.count == 4
-    @test header.leap_seconds.time_system == "BDT"
-    @test isnothing(header.leap_seconds.future_count)
+    leap = header.leap_seconds
+    @test (leap.count, leap.future_count, leap.day) == (4, 4, 2)
+    @test leap.time_system == "BDT"
     # The event's week is broadcast in 8 bits, and written as the continuous
     # BDT week.
-    event =
-        beidou_dnav_data(; Δt_LS = 4, Δt_LSF = 5, WN_LSF = mod(BDT_WEEK + 3, 256), DN = 2)
-    @test add_header_records!(RinexNavHeader(), decoder_with(BeiDouB1I(), 21, event)).leap_seconds.week ==
-          BDT_WEEK + 3
+    @test leap.week == BDT_WEEK + 3
     # Without a second of week there is no mark to give, so no record is
     # claimed.
-    unmarked = beidou_dnav_data(; SOW = nothing, α_0 = 1.0e-8)
+    unmarked = beidou_dnav_data(; broadcast..., SOW = nothing)
     @test isempty(
-        add_header_records!(RinexNavHeader(), decoder_with(BeiDouB1I(), 21, unmarked)).ionospheric_corrections,
+        add_header_records!(
+            RinexNavHeader(),
+            decoder_with(BeiDouB1I(), 21, unmarked);
+            approximate_year = YEAR,
+        ).ionospheric_corrections,
     )
 end
 
 @testset "the leap seconds of a mixed file count GPS time" begin
     gps = decoder_with(GPSL1CA(), 13, gps_page_18())
-    bds = decoder_with(BeiDouB1I(), 21, beidou_dnav_data(; Δt_LS = 4))
+    bds = decoder_with(
+        BeiDouB1I(),
+        21,
+        beidou_dnav_data(; Δt_LS = 4, Δt_LSF = 4, WN_LSF = mod(BDT_WEEK + 3, 256), DN = 2),
+    )
     for decoders in ((gps, bds), (bds, gps))
         header = RinexNavHeader()
-        foreach(
-            d -> add_header_records!(header, d; week = d === gps ? GPS_WEEK : nothing),
-            decoders,
-        )
+        foreach(d -> add_header_records!(header, d; approximate_year = YEAR), decoders)
         @test header.leap_seconds.count == 18
     end
-    # And a record announcing the next event over one that does not.
-    header = RinexNavHeader()
-    add_header_records!(header, gps; week = GPS_WEEK)
-    add_header_records!(
-        header,
-        decoder_with(GPSL1CA(), 5, gps_lnav_data(; Δt_LS = 18));
-        week = GPS_WEEK,
-    )
+    # And a decoded record, which announces the next event, over a count given
+    # by hand, which does not.
+    header = RinexNavHeader(; leap_seconds = LeapSeconds(18))
+    add_header_records!(header, gps; approximate_year = YEAR)
     @test header.leap_seconds.week == 2185
 end

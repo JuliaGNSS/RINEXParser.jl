@@ -22,10 +22,6 @@ const SIGNAL_CODES = Dict(
     :GPSL5Q => "5Q",
     :GalileoE1B => "1B",
     :GalileoE1C => "1C",
-    # The modulation approximation is a detail of the tracking, not another
-    # broadcast signal.
-    :GalileoE1B_BOC11 => "1B",
-    :GalileoE1C_BOC11 => "1C",
     :GalileoE5aI => "5I",
     :GalileoE5aQ => "5Q",
     :GalileoE5bI => "7I",
@@ -54,8 +50,9 @@ const UNCODED_SIGNALS = Dict(
         "3.05, whose Galileo codes (Table 16) cover only E5a I, Q and I+Q",
 )
 
-function satellite_system(signal::AbstractGNSSSignal)
-    constellation = get_constellation_id(signal)
+satellite_system(signal::AbstractGNSSSignal) = satellite_system(typeof(signal))
+function satellite_system(::Type{S}) where {S<:AbstractGNSSSignal}
+    constellation = get_constellation_id(S)
     get(SATELLITE_SYSTEMS, constellation) do
         throw(
             ArgumentError(

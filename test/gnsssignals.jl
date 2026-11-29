@@ -27,6 +27,8 @@
         end
         satellite_system = RINEXParser.satellite_system(signal)
         @test satellite_system in ('G', 'E', 'C')
+        # A signal type answers alike.
+        @test RINEXParser.satellite_system(typeof(signal)) == satellite_system
         # Every code is one RINEX 3.05 defines for its constellation, which
         # the writer checks a header against.
         for type in ('C', 'L', 'D', 'S')
@@ -47,7 +49,13 @@
     @test observation_code('C', BeiDouB2aQ()) == "C5P"
     @test observation_code('C', BeiDouB2bI()) == "C7D"
     @test observation_code('C', GalileoE5bQ()) == "C7Q"
-    @test observation_code('C', GalileoE1C_BOC11()) == "C1C"
+    # The replica's modulation does not change the broadcast component it names.
+    @test observation_code('C', GalileoE1C(CBOC)) ==
+          observation_code('C', GalileoE1C()) ==
+          "C1C"
+    @test observation_code('C', GPSL1C_P(TMBOC)) ==
+          observation_code('C', GPSL1C_P()) ==
+          "C1L"
     @test_throws ArgumentError observation_code('X', GPSL1CA())
 
     # A header of the codes is one the writer takes.
@@ -90,7 +98,7 @@ end
     )
     @test RinexObsWriter(IOBuffer(), header) isa RinexObsWriter
     # A shared code is declared once.
-    @test observation_codes([GalileoE1B(), GalileoE1B_BOC11()]) ==
+    @test observation_codes([GalileoE1B(), GalileoE1B(CBOC)]) ==
           ['E' => ["C1B", "L1B", "D1B", "S1B"]]
     @test observation_codes([BeiDouB1I()]; types = ('C', 'S')) == ['C' => ["C2I", "S2I"]]
     @test isempty(observation_codes(AbstractGNSSSignal[]))
