@@ -2,16 +2,26 @@ module RINEXParserGNSSDecoderExt
 
 # The broadcast navigation message is decoded into GNSSDecoder's per-signal
 # data types; the conversions below map them onto the records of the RINEX
-# 3.05 navigation files: unit scaling, the issue-of-data fields, the packed
-# health words and the week counts. The decoders hold the broadcast angles in
+# 3.05 navigation files. The orbit and clock come from GNSSDecoder's
+# normalised BroadcastEphemeris, the rest of a record from the decoded fields
+# of its message: the issue-of-data fields, the packed health words, the group
+# delays and the week counts. The decoders hold the broadcast angles in
 # radians already, scaled from semicircles with the ICD's truncated π, which
 # is what RINEX navigation records give: they pass through.
 
 using GNSSDecoder:
     GNSSDecoder,
     GNSSDecoderState,
-    is_decoding_completed_for_positioning,
-    resolve_reference_week
+    get_broadcast_ephemeris,
+    get_broadcast_time_of_week,
+    get_broadcast_week,
+    get_inter_system_time_offset_parameters,
+    get_klobuchar_parameters,
+    get_leap_second_parameters,
+    get_nequick_g_parameters,
+    get_signal_type,
+    get_utc_parameters
+using GNSSSignals: GalileoE5bI, GPST
 import RINEXParser: rinex_ephemeris, has_rinex_ephemeris, add_header_records!
 using RINEXParser:
     RINEXParser,
@@ -27,73 +37,77 @@ using RINEXParser:
     ionosphere_time_mark,
     navigation_times
 
-const GPSData = GNSSDecoder.GPSL1CAData
-const GalileoData = Union{GNSSDecoder.GalileoINAVData,GNSSDecoder.GalileoE5aData}
+# The messages RINEX 3.05 has an ephemeris record for.
+const GPSData = GNSSDecoder.GPSLNAVData
+const GalileoData = Union{GNSSDecoder.GalileoINAVData,GNSSDecoder.GalileoFNAVData}
 const BeiDouData = GNSSDecoder.BeiDouDNAVData
 
-satellite_system(::GPSData) = 'G'
-satellite_system(::GalileoData) = 'E'
-satellite_system(::BeiDouData) = 'C'
-
-# The continuous week of a message on its constellation's own count: the one
-# given, or the decoded one where the message broadcasts all of it.
-message_week(decoder, week::Integer) = Int(week)
-message_week(decoder, ::Nothing) = decoder.data.WN
-message_week(::GNSSDecoderState{<:GPSData}, ::Nothing) = throw(
-    ArgumentError(
-        "GPS LNAV broadcasts its week in 10 bits, so the continuous week of a GPS " *
-        "decoder has to be given, e.g. as week = PositionVelocityTime.get_week(" *
-        "decoder; approximate_year)",
-    ),
-)
-
-# The continuous week a header record of the message counts: aligned with
-# the GPS week for Galileo. `nothing` before the week was decoded.
-function header_week(decoder, week)
-    week = message_week(decoder, week)
-    isnothing(week) && return nothing
-    first(RINEXParser.record_week(satellite_system(decoder.data), week))
-end
+# The satellite system of a decoder's message, as the letter RINEX names it
+# by: that of the signal the decoder is on, which the GNSSSignals extension
+# reads off its constellation.
+satellite_system_of(decoder) = RINEXParser.satellite_system(get_signal_type(decoder))
 
 # Messages RINEX 3.05 has a record for, and every other one.
 has_rinex_ephemeris(::GNSSDecoderState) = false
 has_rinex_ephemeris(::GNSSDecoderState{<:Union{GPSData,GalileoData,BeiDouData}}) = true
 
-rinex_ephemeris(::GNSSDecoderState; week = nothing) = nothing
+rinex_ephemeris(::GNSSDecoderState; approximate_year::Integer) = nothing
 
-function rinex_ephemeris(decoder::GNSSDecoderState{<:GPSData}; week = nothing)
-    is_decoding_completed_for_positioning(decoder) || return nothing
-    data = decoder.data
-    times = navigation_times(
-        'G';
-        week = message_week(decoder, week),
-        transmission_time = data.TOW,
-        toe = data.t_0e,
-        toc = data.t_0c,
+# The week, transmission time and reference times of a record, or `nothing`
+# before the message has dated itself with a week.
+function record_times(decoder, ephemeris, approximate_year)
+    week = get_broadcast_week(decoder; approximate_year)
+    isnothing(week) && return nothing
+    navigation_times(
+        satellite_system_of(decoder);
+        week,
+        transmission_time = get_broadcast_time_of_week(decoder),
+        toe = ephemeris.t_0e,
+        toc = ephemeris.t_0c,
     )
+end
+
+# The orbit and clock of a record, from GNSSDecoder's normalised ephemeris,
+# which holds a Keplerian message's elements as broadcast under one name
+# whatever its ICD calls them. It holds the semi-major axis rather than its
+# root, and the root of the square of a Float64 is that Float64 again, so
+# `sqrt_a` is the broadcast √A to the bit.
+orbit_and_clock(ephemeris) = (;
+    af0 = ephemeris.a_f0,
+    af1 = ephemeris.a_f1,
+    af2 = ephemeris.a_f2,
+    crs = ephemeris.C_rs,
+    deltan = ephemeris.Δn_0,
+    m0 = ephemeris.M_0,
+    cuc = ephemeris.C_uc,
+    e = ephemeris.e,
+    cus = ephemeris.C_us,
+    sqrt_a = sqrt(ephemeris.A),
+    toe = ephemeris.t_0e,
+    cic = ephemeris.C_ic,
+    omega0 = ephemeris.Ω_0,
+    cis = ephemeris.C_is,
+    i0 = ephemeris.i_0,
+    crc = ephemeris.C_rc,
+    omega = ephemeris.ω,
+    omegadot = ephemeris.Ω_dot,
+    idot = ephemeris.i_dot,
+)
+
+# A record exists once the message's ephemeris is complete, which
+# get_broadcast_ephemeris answers by returning it; the decoder's time anchor,
+# which positioning also needs, does not matter to a navigation file.
+function rinex_ephemeris(decoder::GNSSDecoderState{<:GPSData}; approximate_year::Integer)
+    ephemeris = get_broadcast_ephemeris(decoder)
+    isnothing(ephemeris) && return nothing
+    times = record_times(decoder, ephemeris, approximate_year)
+    isnothing(times) && return nothing
+    data = decoder.data
     GPSEphemeris(;
         prn = decoder.prn,
         toc = times.toc,
-        af0 = data.a_f0,
-        af1 = data.a_f1,
-        af2 = data.a_f2,
-        iode = data.IODE_Sub_2,
-        crs = data.C_rs,
-        deltan = data.Δn,
-        m0 = data.M_0,
-        cuc = data.C_uc,
-        e = data.e,
-        cus = data.C_us,
-        sqrt_a = data.sqrt_A,
-        toe = data.t_0e,
-        cic = data.C_ic,
-        omega0 = data.Ω_0,
-        cis = data.C_is,
-        i0 = data.i_0,
-        crc = data.C_rc,
-        omega = data.ω,
-        omegadot = data.Ω_dot,
-        idot = data.i_dot,
+        orbit_and_clock(ephemeris)...,
+        iode = data.IODE_subframe2,
         codes_on_l2 = something(data.code_on_L2, 0),
         week = times.week,
         l2p_data_flag = something(data.L2_P_data_flag, false) ? 1 : 0,
@@ -155,64 +169,43 @@ galileo_health(data::GNSSDecoder.GalileoINAVData) = galileo_sv_health(;
     e5b_dvs = data_validity_bits(data.E5b_DVS),
     e5b_hs = signal_health_bits(data.E5b_SHS),
 )
-galileo_health(data::GNSSDecoder.GalileoE5aData) = galileo_sv_health(;
+galileo_health(data::GNSSDecoder.GalileoFNAVData) = galileo_sv_health(;
     e5a_dvs = data_validity_bits(data.E5a_DVS),
     e5a_hs = signal_health_bits(data.E5a_SHS),
 )
 
 # E1-B and E5b both broadcast I/NAV into the same data type, so the signal a
-# record was decoded from is told apart by the decoder's constants. The
-# source keys a record's identity, so the I/NAV and F/NAV messages of one
-# satellite stay the separate records RINEX requires.
-galileo_sources(::GNSSDecoderState{<:GNSSDecoder.GalileoINAVData}) =
+# record was decoded from is told apart by the decoder's signal. The source
+# keys a record's identity, so the I/NAV and F/NAV messages of one satellite
+# stay the separate records RINEX requires.
+galileo_sources(decoder::GNSSDecoderState{<:GNSSDecoder.GalileoINAVData}) =
+    get_signal_type(decoder) <: GalileoE5bI ? galileo_data_sources(; inav_e5b = true) :
     galileo_data_sources(; inav_e1b = true)
-galileo_sources(
-    ::GNSSDecoderState{<:GNSSDecoder.GalileoINAVData,<:GNSSDecoder.GalileoE5bConstants},
-) = galileo_data_sources(; inav_e5b = true)
-galileo_sources(::GNSSDecoderState{<:GNSSDecoder.GalileoE5aData}) =
+galileo_sources(::GNSSDecoderState{<:GNSSDecoder.GalileoFNAVData}) =
     galileo_data_sources(; fnav_e5a = true)
 
 # I/NAV broadcasts the group delay of both Galileo band pairs, F/NAV only the
 # E5a/E1 one; RINEX leaves the term a message does not carry at zero.
 galileo_bgd_e5b_e1(data::GNSSDecoder.GalileoINAVData) = data.BGD_E1_E5b
-galileo_bgd_e5b_e1(::GNSSDecoder.GalileoE5aData) = 0.0
+galileo_bgd_e5b_e1(::GNSSDecoder.GalileoFNAVData) = 0.0
 
 galileo_sisa(data::GNSSDecoder.GalileoINAVData) = sisa_metres(data.SISA_E1_E5b)
-galileo_sisa(data::GNSSDecoder.GalileoE5aData) = sisa_metres(data.SISA_E1_E5a)
+galileo_sisa(data::GNSSDecoder.GalileoFNAVData) = sisa_metres(data.SISA_E1_E5a)
 
-function rinex_ephemeris(decoder::GNSSDecoderState{<:GalileoData}; week = nothing)
-    is_decoding_completed_for_positioning(decoder) || return nothing
+function rinex_ephemeris(
+    decoder::GNSSDecoderState{<:GalileoData};
+    approximate_year::Integer,
+)
+    ephemeris = get_broadcast_ephemeris(decoder)
+    isnothing(ephemeris) && return nothing
+    times = record_times(decoder, ephemeris, approximate_year)
+    isnothing(times) && return nothing
     data = decoder.data
-    times = navigation_times(
-        'E';
-        week = message_week(decoder, week),
-        transmission_time = data.TOW,
-        toe = data.t_0e,
-        toc = data.t_0c,
-    )
     GalileoEphemeris(;
         prn = decoder.prn,
         toc = times.toc,
-        af0 = data.a_f0,
-        af1 = data.a_f1,
-        af2 = data.a_f2,
+        orbit_and_clock(ephemeris)...,
         iodnav = data.IOD_nav1,
-        crs = data.C_rs,
-        deltan = data.Δn,
-        m0 = data.M_0,
-        cuc = data.C_uc,
-        e = data.e,
-        cus = data.C_us,
-        sqrt_a = data.sqrt_A,
-        toe = data.t_0e,
-        cic = data.C_ic,
-        omega0 = data.Ω_0,
-        cis = data.C_is,
-        i0 = data.i_0,
-        crc = data.C_rc,
-        omega = data.ω,
-        omegadot = data.Ω_dot,
-        idot = data.i_dot,
         data_sources = galileo_sources(decoder),
         week = times.week,
         sisa = galileo_sisa(data),
@@ -223,41 +216,19 @@ function rinex_ephemeris(decoder::GNSSDecoderState{<:GalileoData}; week = nothin
     )
 end
 
-function rinex_ephemeris(decoder::GNSSDecoderState{<:BeiDouData}; week = nothing)
-    is_decoding_completed_for_positioning(decoder) || return nothing
-    data = decoder.data
+function rinex_ephemeris(decoder::GNSSDecoderState{<:BeiDouData}; approximate_year::Integer)
+    ephemeris = get_broadcast_ephemeris(decoder)
+    isnothing(ephemeris) && return nothing
     # Every time of a BDS record is BDT: seconds of the BDT week, and the
     # calendar epoch they make with the week is BDT's too.
-    times = navigation_times(
-        'C';
-        week = message_week(decoder, week),
-        transmission_time = data.SOW,
-        toe = data.t_0e,
-        toc = data.t_0c,
-    )
+    times = record_times(decoder, ephemeris, approximate_year)
+    isnothing(times) && return nothing
+    data = decoder.data
     BeiDouEphemeris(;
         prn = decoder.prn,
         toc = times.toc,
-        af0 = data.a_f0,
-        af1 = data.a_f1,
-        af2 = data.a_f2,
+        orbit_and_clock(ephemeris)...,
         aode = data.AODE,
-        crs = data.C_rs,
-        deltan = data.Δn,
-        m0 = data.M_0,
-        cuc = data.C_uc,
-        e = data.e,
-        cus = data.C_us,
-        sqrt_a = data.sqrt_A,
-        toe = data.t_0e,
-        cic = data.C_ic,
-        omega0 = data.Ω_0,
-        cis = data.C_is,
-        i0 = data.i_0,
-        crc = data.C_rc,
-        omega = data.ω,
-        omegadot = data.Ω_dot,
-        idot = data.i_dot,
         week = times.week,
         sv_accuracy = bds_accuracy_metres(data.URAI),
         sath1 = data.SatH1,
@@ -272,21 +243,21 @@ end
 # Navigation-file header
 
 # Messages that carry no header records, and the ones that do.
-add_header_records!(header::RinexNavHeader, ::GNSSDecoderState; week = nothing) = header
+add_header_records!(header::RinexNavHeader, ::GNSSDecoderState; approximate_year::Integer) =
+    header
 
 function add_header_records!(
     header::RinexNavHeader,
     decoder::GNSSDecoderState{<:Union{GPSData,GalileoData,BeiDouData}};
-    week = nothing,
+    approximate_year::Integer,
 )
-    for correction in ionospheric_corrections(decoder.data, decoder.prn)
+    for correction in ionospheric_corrections(decoder)
         replace_record!(header.ionospheric_corrections, correction, ionospheric_key)
     end
-    corrections = time_system_corrections(decoder.data, () -> header_week(decoder, week))
-    for correction in corrections
+    for correction in time_system_corrections(decoder, approximate_year)
         replace_record!(header.time_system_corrections, correction, c -> c.type)
     end
-    leap_seconds = broadcast_leap_seconds(decoder.data, () -> header_week(decoder, week))
+    leap_seconds = broadcast_leap_seconds(decoder, approximate_year)
     preferred_leap_seconds(header.leap_seconds, leap_seconds) &&
         (header.leap_seconds = leap_seconds)
     header
@@ -304,128 +275,123 @@ end
 # satellite they were transmitted.
 ionospheric_key(correction) = (correction.type, correction.time_mark, correction.prn)
 
-# Klobuchar (GPS, BDS) and NeQuick (Galileo) coefficients the satellite has
-# broadcast.
-function klobuchar_corrections(data, alpha, beta; kwargs...)
-    corrections = IonosphericCorrection[]
-    isnothing(data.α_0) || push!(
-        corrections,
-        IonosphericCorrection(alpha, (data.α_0, data.α_1, data.α_2, data.α_3); kwargs...),
-    )
-    isnothing(data.β_0) || push!(
-        corrections,
-        IonosphericCorrection(beta, (data.β_0, data.β_1, data.β_2, data.β_3); kwargs...),
-    )
-    corrections
+# Klobuchar (GPS, BDS) and NeQuick-G (Galileo) coefficients the satellite has
+# broadcast, as GNSSDecoder reads them: a whole set or none.
+function klobuchar_corrections(decoder, alpha, beta; kwargs...)
+    parameters = get_klobuchar_parameters(decoder)
+    isnothing(parameters) && return IonosphericCorrection[]
+    (; α_0, α_1, α_2, α_3, β_0, β_1, β_2, β_3) = parameters
+    [
+        IonosphericCorrection(alpha, (α_0, α_1, α_2, α_3); kwargs...),
+        IonosphericCorrection(beta, (β_0, β_1, β_2, β_3); kwargs...),
+    ]
 end
-ionospheric_corrections(data::GPSData, prn) = klobuchar_corrections(data, "GPSA", "GPSB")
-function ionospheric_corrections(data::BeiDouData, prn)
+function ionospheric_corrections(decoder)
+    satellite_system = satellite_system_of(decoder)
+    satellite_system == 'G' && return klobuchar_corrections(decoder, "GPSA", "GPSB")
+    satellite_system == 'E' && return nequick_g_corrections(decoder)
     # RINEX 3.05 Table A5 makes the time mark and the satellite mandatory for
     # BDS. Both describe the transmission, so a message that has not reported
     # its second of week yet cannot carry them.
-    isnothing(data.SOW) && return IonosphericCorrection[]
+    time_of_week = get_broadcast_time_of_week(decoder)
+    isnothing(time_of_week) && return IonosphericCorrection[]
     klobuchar_corrections(
-        data,
+        decoder,
         "BDSA",
         "BDSB";
-        time_mark = ionosphere_time_mark(data.SOW),
-        prn = prn,
+        time_mark = ionosphere_time_mark(time_of_week),
+        prn = decoder.prn,
     )
 end
-function ionospheric_corrections(data::GalileoData, prn)
-    isnothing(data.a_i0) && return IonosphericCorrection[]
-    [IonosphericCorrection("GAL", (data.a_i0, data.a_i1, data.a_i2))]
+function nequick_g_corrections(decoder)
+    parameters = get_nequick_g_parameters(decoder)
+    isnothing(parameters) && return IonosphericCorrection[]
+    [IonosphericCorrection("GAL", (parameters.a_i0, parameters.a_i1, parameters.a_i2))]
 end
 
-# Broadcast reference weeks arrive truncated - the UTC and leap-second weeks
-# to 8 bits, Galileo's GGTO week to 6 - while a header record wants the
-# continuous week. Each is lifted to the representative nearest the
-# message's own continuous week, which `week()` gives: it is asked only for a
-# record that needs it, as a GPS decoder cannot give one without help.
-const UTC_WN_MODULUS = 256
-const GGTO_WN_MODULUS = 64
+# GNSSDecoder resolves every truncated reference week onto the continuous week
+# of the message's own count; a header record counts Galileo's aligned with the
+# GPS week.
+header_week(decoder, week) =
+    first(RINEXParser.record_week(satellite_system_of(decoder), week))
 
-function time_system_correction(type, a0, a1, t_0, WN_0, week, modulus)
-    any(isnothing, (a0, a1, t_0, WN_0)) && return nothing
-    continuous = week()
-    isnothing(continuous) && return nothing
+const UTC_CORRECTION_TYPES = Dict('G' => "GPUT", 'E' => "GAUT", 'C' => "BDUT")
+
+# The system's offset from UTC, and Galileo's from GPS time, GAGP since RINEX
+# 3.04, which retired the GPGA label for the same value.
+function time_system_corrections(decoder, approximate_year)
+    corrections = TimeSystemCorrection[]
+    utc = get_utc_parameters(decoder; approximate_year)
+    if !isnothing(utc)
+        # BDS D1/D2 broadcasts no reference epoch for its UTC offset, so the
+        # record's reference time is zero of the current BDT week.
+        reference_time, reference_week = if isnothing(utc.WN_0)
+            0, something(get_broadcast_week(decoder; approximate_year))
+        else
+            something(utc.t_0), utc.WN_0
+        end
+        push!(
+            corrections,
+            TimeSystemCorrection(
+                UTC_CORRECTION_TYPES[satellite_system_of(decoder)],
+                utc.A_0,
+                utc.A_1,
+                reference_time,
+                header_week(decoder, reference_week),
+            ),
+        )
+    end
+    ggto = galileo_gps_time_offset(decoder)
+    isnothing(ggto) || push!(corrections, ggto)
+    corrections
+end
+
+# GAGP is Galileo minus GPS time. GNSSDecoder states an offset as the
+# broadcasting system's time minus the target's, so Galileo's GGTO toward GPS
+# time is written as broadcast.
+function galileo_gps_time_offset(decoder)
+    satellite_system = satellite_system_of(decoder)
+    satellite_system == 'E' && return gagp_correction(
+        decoder,
+        get_inter_system_time_offset_parameters(decoder, GPST()),
+        1,
+    )
+    nothing
+end
+
+function gagp_correction(decoder, offset, sign)
+    isnothing(offset) && return nothing
     TimeSystemCorrection(
-        type,
-        a0,
-        a1,
-        t_0,
-        resolve_reference_week(WN_0, continuous, modulus),
+        "GAGP",
+        sign * offset.A_0,
+        sign * offset.A_1,
+        something(offset.t_0),
+        header_week(decoder, something(offset.WN_0)),
     )
 end
 
-time_system_corrections(data::GPSData, week) = filter(
-    !isnothing,
-    [
-        time_system_correction(
-            "GPUT",
-            data.A_0UTC,
-            data.A_1UTC,
-            data.t_0t,
-            data.WN_0t,
-            week,
-            UTC_WN_MODULUS,
-        ),
-    ],
-)
-# Galileo's offset from UTC, and from GPS time: GAGP since RINEX 3.04, which
-# retired the GPGA label for the same value.
-time_system_corrections(data::GalileoData, week) = filter(
-    !isnothing,
-    [
-        time_system_correction(
-            "GAUT",
-            data.A_0UTC,
-            data.A_1UTC,
-            data.t_0t,
-            data.WN_0t,
-            week,
-            UTC_WN_MODULUS,
-        ),
-        time_system_correction(
-            "GAGP",
-            data.A_0G,
-            data.A_1G,
-            data.t_0G,
-            data.WN_0G,
-            week,
-            GGTO_WN_MODULUS,
-        ),
-    ],
-)
-function time_system_corrections(data::BeiDouData, week)
-    isnothing(data.A_0UTC) && return TimeSystemCorrection[]
-    continuous = week()
-    isnothing(continuous) && return TimeSystemCorrection[]
-    # D1/D2 broadcasts no reference epoch for its UTC offset, so the record's
-    # reference time is zero of the current BDT week.
-    [TimeSystemCorrection("BDUT", data.A_0UTC, data.A_1UTC, 0, continuous)]
-end
-
-# The broadcast leap seconds, as the full record RINEX prefers (current
-# count, count after the next event, and the week and day it falls on) where
-# the satellite sent all of it. GPS and Galileo count them alike, as a blank
-# time system is read. BDS counts BDT - UTC, 14 s fewer, and its week and day
-# from the BDT epoch, so its record names `"BDT"`.
-function broadcast_leap_seconds(data, week)
-    isnothing(data.Δt_LS) && return nothing
-    time_system = data isa BeiDouData ? "BDT" : ""
-    any(isnothing, (data.Δt_LSF, data.WN_LSF, data.DN)) &&
-        return LeapSeconds(Int(data.Δt_LS); time_system)
-    continuous = week()
-    isnothing(continuous) && return LeapSeconds(Int(data.Δt_LS); time_system)
+# The broadcast leap seconds: the current count, the count after the next
+# event, and the week and day it falls on. GPS and Galileo count them alike,
+# as a blank time system is read. BDS counts BDT - UTC, 14 s fewer, and its
+# week and day from the BDT epoch, so its record names `"BDT"`.
+function broadcast_leap_seconds(decoder, approximate_year)
+    parameters = get_leap_second_parameters(decoder; approximate_year)
+    isnothing(parameters) && return nothing
+    satellite_system = satellite_system_of(decoder)
     LeapSeconds(
-        Int(data.Δt_LS);
-        future_count = Int(data.Δt_LSF),
-        week = resolve_reference_week(data.WN_LSF, continuous, UTC_WN_MODULUS),
-        day = Int(data.DN),
-        time_system,
+        parameters.leap_seconds;
+        future_count = parameters.leap_seconds_after_event,
+        week = header_week(decoder, parameters.event_week),
+        day = day_number(satellite_system, parameters.event_day),
+        time_system = satellite_system == 'C' ? "BDT" : "",
     )
 end
+
+# GNSSDecoder counts the event's day from 0, Sunday, on every system; RINEX
+# 3.05 writes the day number as broadcast, 1-7 for GPS and Galileo and 0-6 for
+# BDS (Table A5).
+day_number(satellite_system, event_day) =
+    satellite_system == 'C' ? event_day : event_day + 1
 
 # Whether the leap seconds `new` are to be written over `current`: a count of
 # GPS time over one of BDT, and then one announcing the next event over one
