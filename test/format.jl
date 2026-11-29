@@ -20,10 +20,10 @@
 end
 
 @testset "a rejected record leaves the file as it was" begin
-    # Validation used to happen as the record was written, so a value the
-    # writer could not hold left a fragment of it in the file - and the next
-    # record was appended behind the fragment, where nothing tells the two
-    # apart.
+    # A record is checked whole before any of it is written: a value the
+    # writer cannot hold would otherwise leave a fragment of the record in the
+    # file, and the next record would follow the fragment, where nothing tells
+    # the two apart.
     header = RinexObsHeader(obs_codes = ['G' => ["C1C", "L1C"]])
     io = IOBuffer()
     writer = RinexObsWriter(io, header)

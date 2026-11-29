@@ -432,7 +432,7 @@ end
     )
     @test_throws ArgumentError galileo_data_sources(; fnav_e5a = true, inav_e1b = true)
     @test_throws ArgumentError galileo_data_sources(; fnav_e5a = true, inav_e5b = true)
-    # The clock is the one the message broadcasts, and no longer chosen.
+    # The clock is the one the message broadcasts; it is not chosen.
     @test galileo_data_sources(; inav_e5b = true) === 516
     @test_throws MethodError galileo_data_sources(; fnav_e5a = true, clock_e5a_e1 = true)
     # The pairs a receiver does produce are unaffected.
