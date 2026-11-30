@@ -1,5 +1,53 @@
 # Changelog
 
+# [5.0.0](https://github.com/JuliaGNSS/RINEXParser.jl/compare/v4.1.0...v5.0.0) (2026-11-30)
+
+
+* feat(ext)!: build on GNSSDecoder 6 and GNSSSignals 5, and date a decoded record by the observation's year ([e148a65](https://github.com/JuliaGNSS/RINEXParser.jl/commit/e148a659ffa8b250e8a74eaec0b53ea0b4f58212))
+* refactor!: call a satellite-system letter satellite_system ([ccf6bae](https://github.com/JuliaGNSS/RINEXParser.jl/commit/ccf6bae52def83e1908b0fdf273a0535413ddcb3))
+* refactor!: call the satellite of an ionospheric correction prn ([9222101](https://github.com/JuliaGNSS/RINEXParser.jl/commit/922210141478e994a2fab40a5125483c78383b36))
+
+
+### Bug Fixes
+
+* **ext:** infer the time systems of the GNSSSignals extension ([481408c](https://github.com/JuliaGNSS/RINEXParser.jl/commit/481408c98dea650bf219d1715287a0dc94fba7a3))
+* **ext:** keep the time system correction with the newest reference epoch ([a6fa38f](https://github.com/JuliaGNSS/RINEXParser.jl/commit/a6fa38f66cb3e9c427f6e69222b6751091697a14))
+* **ext:** label Galileo's offset to GPS time GAGP ([98fef14](https://github.com/JuliaGNSS/RINEXParser.jl/commit/98fef1400b06d55563aaaeefdad447b968f3c6ef))
+* **ext:** take the range accuracy from GNSSDecoder, and write GPS's unpredicted one as 8192 m ([479cc02](https://github.com/JuliaGNSS/RINEXParser.jl/commit/479cc022ff8cf88c2cd4ce6df27a18cfdbf237fb))
+
+
+### Features
+
+* **ext:** collect the header records of every GPS, Galileo and BDS message ([a561055](https://github.com/JuliaGNSS/RINEXParser.jl/commit/a56105508ba729c4299dd423550b6b75edce4f43))
+* **ext:** write GPS CNAV's and CNAV-2's offset to Galileo time as GAGP ([a9399c3](https://github.com/JuliaGNSS/RINEXParser.jl/commit/a9399c390d386ae55cd7b187f1442b0ebfe740cf))
+* name the satellite that broadcast a time system correction ([3a0bfe0](https://github.com/JuliaGNSS/RINEXParser.jl/commit/3a0bfe02d6c5a925f42085bacd1cd1a8fb6f971a))
+
+
+### BREAKING CHANGES
+
+* rinex_ephemeris(decoder; week) and
+add_header_records!(header, decoder; week) are replaced by
+rinex_ephemeris(decoder; approximate_year) and
+add_header_records!(header, decoder; approximate_year), approximate_year
+required for every decoder. Pass the year of the observation, the one given
+to GNSSDecoder's get_broadcast_week, in place of the week it returns. The
+extensions require GNSSDecoder 6 and GNSSSignals 5.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* IonosphericCorrection's field and keyword sv_id are renamed
+prn; write IonosphericCorrection("BDSA", parameters; time_mark, prn) and read
+correction.prn.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the fields SatObs.system, PhaseShift.system and
+RinexFileName.system are renamed satellite_system, and so is RinexFileName's
+keyword system, also as rinex_filename and RinexDirectory reject it. Read
+sat.satellite_system for sat.system, and write
+RinexFileName(; satellite_system = 'G', ...) for RinexFileName(; system = 'G', ...).
+The positional arguments are unchanged in order and meaning.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 # [4.1.0](https://github.com/JuliaGNSS/RINEXParser.jl/compare/v4.0.0...v4.1.0) (2026-10-23)
 
 
