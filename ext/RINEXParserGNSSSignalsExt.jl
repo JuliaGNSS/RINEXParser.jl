@@ -11,7 +11,8 @@ const SATELLITE_SYSTEMS = Dict(:GPS => 'G', :Galileo => 'E', :BeiDou => 'C')
 
 # Band and attribute of the observation code of every signal GNSSSignals
 # defines, keyed by `get_signal_id`, from the code tables of the
-# constellations: Table 14 (GPS), 16 (Galileo) and 19 (BDS).
+# constellations: Table 10 (GPS), 12 (Galileo) and 15 (BDS) of RINEX 4.02,
+# and Tables 14, 16 and 19 of 3.05, which agree on them.
 const SIGNAL_CODES = Dict(
     :GPSL1CA => "1C",
     :GPSL1C_D => "1S",
@@ -41,13 +42,13 @@ const SIGNAL_CODES = Dict(
     :BeiDouB2bI => "7D",
 )
 
-# Signals RINEX 3.05 has no observation code for, with the reason, so that
+# Signals RINEX has no observation code for, with the reason, so that
 # being unable to name one reads as a property of the format rather than as
 # an omission here.
 const UNCODED_SIGNALS = Dict(
     :GalileoE5aQP =>
-        "Galileo E5a-QP is new in OS SIS ICD Issue 2.2, published after RINEX " *
-        "3.05, whose Galileo codes (Table 16) cover only E5a I, Q and I+Q",
+        "Galileo E5a-QP is new in OS SIS ICD Issue 2.2, and the Galileo codes of " *
+        "RINEX 4.02 (Table 12) and 3.05 (Table 16) cover only E5a I, Q and I+Q",
 )
 
 satellite_system(signal::AbstractGNSSSignal) = satellite_system(typeof(signal))
@@ -73,14 +74,14 @@ function observation_code(type::Char, signal::AbstractGNSSSignal)
     signal_id = get_signal_id(signal)
     haskey(UNCODED_SIGNALS, signal_id) && throw(
         ArgumentError(
-            "Signal $signal_id has no RINEX 3.05 observation code: " *
+            "Signal $signal_id has no RINEX observation code: " *
             UNCODED_SIGNALS[signal_id],
         ),
     )
     code = get(SIGNAL_CODES, signal_id, nothing)
     isnothing(code) && throw(
         ArgumentError(
-            "Signal $signal_id has no RINEX 3.05 observation code in RINEXParser; " *
+            "Signal $signal_id has no RINEX observation code in RINEXParser; " *
             "add it to the table of RINEXParserGNSSSignalsExt",
         ),
     )

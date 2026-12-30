@@ -3,19 +3,25 @@
 # on, and are defined here so that the extensions have something to add to.
 
 """
-    rinex_ephemeris(decoder; approximate_year)
-        -> Union{Nothing,GPSEphemeris,GalileoEphemeris,BeiDouEphemeris}
+    rinex_ephemeris(decoder; approximate_year, version = 4.02)
+        -> Union{Nothing,GPSEphemeris,GalileoEphemeris,BeiDouEphemeris,...}
 
 The navigation record of a GNSSDecoder `GNSSDecoderState`, for
 [`write_ephemeris!`](@ref). Available with `using GNSSDecoder, GNSSSignals`.
 
-Records exist for GPS LNAV (L1 C/A), Galileo I/NAV (E1-B, E5b) and F/NAV
-(E5a), and BDS D1/D2 (B1I, B3I). The GPS CNAV and CNAV-2 (L5, L2C, L1C),
-BDS B-CNAV (B1C, B2a, B2b) and Galileo C/NAV (E6) messages have no RINEX
-3.05 record (it arrived with RINEX 4), so those decoders give `nothing`, as
-does a message whose ephemeris is not complete yet, for which GNSSDecoder's
-`get_broadcast_ephemeris` answers `nothing`, or whose week is not decoded;
-[`has_rinex_ephemeris`](@ref) tells the two apart.
+Every version has records for GPS LNAV (L1 C/A), Galileo I/NAV (E1-B, E5b) and
+F/NAV (E5a), and BDS D1/D2 (B1I, B3I). RINEX 4.02 also has them for GPS CNAV (L5,
+L2C) and CNAV-2 (L1C) and for BDS B-CNAV1 to 3 (B1C, B2a, B2b): a
+[`GPSCNAVEphemeris`](@ref), [`GPSCNAV2Ephemeris`](@ref),
+[`BeiDouCNAV1Ephemeris`](@ref), [`BeiDouCNAV2Ephemeris`](@ref) or
+[`BeiDouCNAV3Ephemeris`](@ref). Pass the `version` of the file, for which these
+decoders give `nothing` if it is 3.05. Galileo C/NAV (E6) broadcasts no ephemeris.
+
+A message whose ephemeris is not complete yet, for which GNSSDecoder's
+`get_broadcast_ephemeris` answers `nothing`, or whose week is not decoded gives
+`nothing` too; [`has_rinex_ephemeris`](@ref) tells the two apart. A CNAV message sends
+the group delays and accuracy indices of its record apart from the orbit, GPS the delays
+only every few minutes, and its record waits for them.
 
 The record's week is the one the decoder's message broadcasts,
 `get_broadcast_week(decoder; approximate_year)`: GPS LNAV broadcasts its week
@@ -35,9 +41,9 @@ Angles are in radians already and pass through.
 function rinex_ephemeris end
 
 """
-    has_rinex_ephemeris(decoder) -> Bool
+    has_rinex_ephemeris(decoder; version = 4.02) -> Bool
 
-Whether RINEX 3.05 has a navigation record for the message a GNSSDecoder
+Whether RINEX `version` has a navigation record for the message a GNSSDecoder
 `GNSSDecoderState` decodes, however much of it is decoded yet. Available with
 `using GNSSDecoder, GNSSSignals`. A message this is `true` for gets its
 record from [`rinex_ephemeris`](@ref) once it is complete; one it is `false`
@@ -46,10 +52,17 @@ for never does.
 function has_rinex_ephemeris end
 
 """
-    add_header_records!(header::RinexNavHeader, decoder; approximate_year) -> header
+    add_header_records!(writer::RinexNavWriter, decoder; approximate_year) -> header
+    add_header_records!(header::RinexNavHeader, decoder; approximate_year, version)
+        -> header
 
 Add the navigation-header records a GNSSDecoder `GNSSDecoderState` has
-decoded to `header`: the ionospheric corrections (Klobuchar for GPS and BDS
+decoded to `header`, or to the header of `writer` while it is not written yet.
+[`write_navigation!`](@ref) does so itself. `version` is that of the file, which a
+`writer` knows; it has no default, as a 3.05 file would lose its corrections by it.
+For a RINEX 4.02 file these are the leap seconds alone; the
+rest are records of the file, which [`system_messages`](@ref) gives. With
+`version = 3.05` they are the ionospheric corrections (Klobuchar for GPS and BDS
 D1/D2, NeQuick-G for Galileo), the time-system corrections (each
 constellation's offset to UTC, and Galileo's to GPS time) and the leap
 seconds. Available with `using GNSSDecoder, GNSSSignals`.
@@ -65,9 +78,9 @@ These are broadcast far less often than the ephemerides - GPS sends them
 once every 12.5 minutes - so a writer collects them from every decoder
 until the header is written:
 
-    header = RinexNavHeader(; satellite_system)
-    foreach(decoder -> add_header_records!(header, decoder; approximate_year), decoders)
-    header_written(writer) || set_header!(writer, header)
+    header_written(writer) || foreach(decoders) do decoder
+        add_header_records!(writer, decoder; approximate_year)
+    end
 
 A time-system correction names the satellite that broadcast it, and
 replaces one of the same type only if its reference epoch is the same or
@@ -90,19 +103,63 @@ time-system corrections and the leap seconds are left out.
 function add_header_records! end
 
 """
+    navigation_records(decoders; approximate_year, version = 4.02) -> NavigationRecords
+
+Collect everything a GNSSDecoder `GNSSDecoderState`, or a collection of them, has decoded
+for a navigation file of `version`, for [`write_navigation!`](@ref). Available with
+`using GNSSDecoder, GNSSSignals`.
+
+These are the ephemerides ([`rinex_ephemeris`](@ref)) the version has a record for and,
+for a 4.02 file, the system messages ([`system_messages`](@ref)), each with the signal and
+satellite of its decoder as the source, and the header records
+([`add_header_records!`](@ref)). The result shares nothing with the decoders.
+
+`approximate_year` is the one [`rinex_ephemeris`](@ref) takes.
+"""
+function navigation_records end
+
+"""
+    system_messages(decoder; approximate_year) -> Vector{<:SystemMessage}
+
+The system records of a RINEX 4.02 navigation file that a GNSSDecoder
+`GNSSDecoderState` has decoded, for [`write_system_message!`](@ref). Available with
+`using GNSSDecoder, GNSSSignals`. They are
+
+  - a [`SystemTimeOffset`](@ref) for each offset the message broadcasts: every
+    system's to UTC, Galileo's and GPS CNAV's and CNAV-2's between Galileo and GPS
+    time, and those of BDS to GPS, Galileo and GLONASS time,
+  - the [`EarthOrientation`](@ref) of the GPS and BDS CNAV messages,
+  - the ionosphere model: a [`KlobucharIonosphere`](@ref) for GPS and BDS D1/D2, a
+    [`NeQuickGIonosphere`](@ref) for Galileo and a [`BDGIMIonosphere`](@ref) for BDS
+    B-CNAV.
+
+Those not decoded yet are left out, and all of them until the message has its week.
+The writer skips a record it has written, so all of them can be offered whenever the
+decoder has decoded something:
+
+    for message in system_messages(decoder; approximate_year)
+        write_system_message!(writer, message)
+    end
+
+`approximate_year` is the one [`rinex_ephemeris`](@ref) takes.
+"""
+function system_messages end
+
+"""
     observation_code(type::Char, signal) -> String
 
-The RINEX 3.05 observation code of the observable `type` - `'C'`
+The RINEX observation code of the observable `type` - `'C'`
 (pseudorange), `'L'` (carrier phase), `'D'` (Doppler) or `'S'` (signal
 strength) - of a GNSSSignals `signal`, from the code tables of the
-constellations (Tables 14, 16 and 19). Available with `using GNSSSignals`.
+constellations, the same in version 4.02 (Tables 10, 12 and 15) and 3.05 (Tables 14,
+16 and 19). Available with `using GNSSSignals`.
 
     observation_code('C', GPSL1CA())    # "C1C"
     observation_code('L', BeiDouB1I())  # "L2I", not the "L1I" of RINEX 3.02
 
 A replica of Galileo E1 or GPS L1C-P, BOC(1,1) or the full CBOC or TMBOC
 modulation, names the broadcast component, so both replicas share its code;
-the BDS-3 signals are named by component, data `D` and pilot `P`. A signal RINEX 3.05 has no code
+the BDS-3 signals are named by component, data `D` and pilot `P`. A signal RINEX has no code
 for is rejected with an `ArgumentError` saying why.
 """
 function observation_code end

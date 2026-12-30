@@ -55,7 +55,7 @@ end
 
     # The same for an ephemeris, whose record is eight lines long.
     io = IOBuffer()
-    writer = RinexNavWriter(io, RinexNavHeader(satellite_system = 'G'))
+    writer = RinexNavWriter(io, RinexNavHeader(satellite_system = 'G'); version = 3.05)
     write_ephemeris!(writer, gps_eph)
     # Broadcast orbit line 6 of this one carries a value that is not finite.
     @test_throws ArgumentError write_ephemeris!(

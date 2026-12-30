@@ -1,5 +1,5 @@
 # Fortran-style fixed-width formatting shared by the obs and nav writers.
-# RINEX 3 records are column-oriented: header lines carry 60 columns of
+# RINEX records are column-oriented: header lines carry 60 columns of
 # content followed by the record label; data fields use fixed F/D widths.
 # A value wider than its field would shift every field after it, which a
 # fixed-column reader cannot detect, so the checks below reject it instead.
@@ -116,6 +116,16 @@ function add_char!(record::RecordBuffer, char::Char)
     reserve!(record, 1)
     record.bytes[record.position] = UInt8(char)
     record.position += 1
+    record
+end
+
+"""
+    add_text!(record, text)
+
+Append `text`, which holds ASCII characters only.
+"""
+function add_text!(record::RecordBuffer, text::AbstractString)
+    foreach(char -> add_char!(record, char), text)
     record
 end
 
@@ -253,9 +263,9 @@ function time_system(satellite_systems)
     TIME_SYSTEMS[check_satellite_system(only(satellite_systems))]
 end
 
-function version_type_line(io::IO, file_type::AbstractString, satellite_systems)
+function version_type_line(io::IO, version, file_type::AbstractString, satellite_systems)
     content =
-        rpad(@sprintf("%9.2f", RINEX_VERSION), 20) *
+        rpad(@sprintf("%9.2f", version), 20) *
         rpad(file_type, 20) *
         system_identification(satellite_systems)
     header_line(io, content, "RINEX VERSION / TYPE")
@@ -265,6 +275,44 @@ function program_line(io::IO, program, run_by)
     date = Dates.format(now(UTC), "yyyymmdd HHMMSS") * " UTC"
     content = rpad(program, 20) * rpad(run_by, 20) * date
     header_line(io, content, "PGM / RUN BY / DATE")
+end
+
+"""
+    check_dataset_metadata(header, version)
+
+Check the `doi`, `license` and `station_information` of a header, whose records
+RINEX 4 introduced: each fits the 60 columns of its line, and a version without
+the records has none.
+"""
+function check_dataset_metadata(header, version::Float64)
+    isnothing(header.doi) || check_header_field(header.doi, 60, "The DOI")
+    foreach(line -> check_header_field(line, 60, "A license line"), header.license)
+    foreach(
+        line -> check_header_field(line, 60, "A station information line"),
+        header.station_information,
+    )
+    is_version_4(version) ||
+        (
+            isnothing(header.doi) &&
+            isempty(header.license) &&
+            isempty(header.station_information)
+        ) ||
+        throw(
+            ArgumentError(
+                "The header gives a doi, license or station_information, whose records " *
+                "came with RINEX 4; leave them out of a file of version $version",
+            ),
+        )
+    nothing
+end
+
+function dataset_metadata_lines(io::IO, header)
+    isnothing(header.doi) || header_line(io, header.doi, "DOI")
+    foreach(line -> header_line(io, line, "LICENSE OF USE"), header.license)
+    foreach(
+        line -> header_line(io, line, "STATION INFORMATION"),
+        header.station_information,
+    )
 end
 
 satellite_id(satellite_system::Char, prn::Integer) =
@@ -373,6 +421,8 @@ leap-second event the message announces, which some parsers require.
 1980-01-06, days 1-7) or `"BDT"` (weeks from 2006-01-01, days 0-6). The
 default `""` leaves the field blank, which a reader takes as `"GPS"`.
 
+A RINEX 4 file counts GPS time only, so its writer converts a `"BDT"` record.
+
 A header also takes a plain `Int` or an `NTuple{4,Int}`: `leap_seconds = 18`
 or `leap_seconds = (18, 18, 2185, 7)`.
 """
@@ -431,6 +481,26 @@ leap_seconds_content(leap_seconds::LeapSeconds) =
     leap_seconds_field(leap_seconds.day) *
     leap_seconds.time_system
 
+# RINEX 4 counts the record in GPS time only (Tables A2 and A7), so one of BDT is
+# converted: BDT started 14 leap seconds and 1356 weeks after GPS time, and BDS
+# numbers the days from 0.
+const BDT_GPS_LEAP_SECONDS = 14
+const BDT_GPS_WEEKS = 1356
+leap_seconds_content(leap_seconds::LeapSeconds, version::Float64) =
+    leap_seconds_content(is_version_4(version) ? in_gps_time(leap_seconds) : leap_seconds)
+
+function in_gps_time(leap_seconds::LeapSeconds)
+    leap_seconds.time_system == "BDT" || return leap_seconds
+    shift(::Nothing, offset) = nothing
+    shift(value, offset) = value + offset
+    LeapSeconds(
+        leap_seconds.count + BDT_GPS_LEAP_SECONDS;
+        future_count = shift(leap_seconds.future_count, BDT_GPS_LEAP_SECONDS),
+        week = shift(leap_seconds.week, BDT_GPS_WEEKS),
+        day = shift(leap_seconds.day, 1),
+    )
+end
+
 """
     epoch_minute_seconds(time, fractional_second) -> (DateTime, Float64)
 
@@ -447,4 +517,22 @@ function epoch_minute_seconds(time::DateTime, fractional_second)
     seconds < 0 && return start - Minute(1), seconds + 60
     # Adding zero turns a `-0.0` into the `0.0` it is written as.
     start, seconds + 0.0
+end
+
+const PICOSECONDS_PER_TICK = 10^5  # of the seven decimals of the seconds field
+
+"""
+    epoch_minute_picoseconds(time, fractional_second) -> (DateTime, Float64, Int)
+
+As [`epoch_minute_seconds`](@ref), to the picosecond: the seconds cut, not rounded,
+to seven decimals, and the picoseconds past them, 0-99999 (RINEX 4.02 Table A3).
+"""
+function epoch_minute_picoseconds(time::DateTime, fractional_second)
+    start = floor(time, Minute)
+    picoseconds =
+        (1000 * second(time) + millisecond(time)) * 10^9 +
+        round(Int, fractional_second * 1e12)
+    minutes, picoseconds = fldmod(picoseconds, 60 * 10^12)
+    ticks, extra = divrem(picoseconds, PICOSECONDS_PER_TICK)
+    start + Minute(minutes), ticks / 1e7, extra
 end

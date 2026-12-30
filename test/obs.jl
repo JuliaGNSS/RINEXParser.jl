@@ -407,7 +407,8 @@ end
     # claim a reference signal it is not.
     @test_throws ArgumentError RinexObsWriter(
         IOBuffer(),
-        RinexObsHeader(obs_codes = ['E' => ["C1C", "L1C"]]),
+        RinexObsHeader(obs_codes = ['E' => ["C1C", "L1C"]]);
+        version = 3.05,
     )
     stated = RinexObsHeader(
         obs_codes = ['E' => ["C1C", "L1C"]],
@@ -420,7 +421,8 @@ end
     # A code the table only requires aligned needs a shift all the same.
     @test_throws ArgumentError RinexObsWriter(
         IOBuffer(),
-        RinexObsHeader(obs_codes = ['E' => ["C1X", "L1X"]]),
+        RinexObsHeader(obs_codes = ['E' => ["C1X", "L1X"]]);
+        version = 3.05,
     )
     # A shift for some of the satellites states the code too: section 5.2.12
     # names the satellites a correction affects, and the others had none.
@@ -428,7 +430,7 @@ end
         obs_codes = ['G' => ["L2S"]],
         phase_shifts = [PhaseShift('G', "L2S", -0.25; satellites = [1])],
     )
-    @test RinexObsWriter(IOBuffer(), partial) isa RinexObsWriter
+    @test RinexObsWriter(IOBuffer(), partial; version = 3.05) isa RinexObsWriter
     # The reference signals, the codes the table aligns with no correction
     # ("None", as GPS L2W in the example header of the spec), and the codes
     # the table states no alignment for keep their blank record.
@@ -449,7 +451,11 @@ end
     )
     # And a code added after the writer was created is caught on the header
     # write.
-    writer = RinexObsWriter(IOBuffer(), RinexObsHeader(obs_codes = ['G' => ["L1C"]]))
+    writer = RinexObsWriter(
+        IOBuffer(),
+        RinexObsHeader(obs_codes = ['G' => ["L1C"]]);
+        version = 3.05,
+    )
     push!(last(writer.header.obs_codes[1]), "L5Q")
     @test_throws ArgumentError close(writer)
 end
@@ -484,21 +490,36 @@ end
     end
     @test phase_correction('C', "L7Q") === -0.25
     # And codes the table leaves out have neither.
-    for (satellite_system, code) in [('S', "L1C"), ('G', "L1Y"), ('E', "L1A"), ('J', "L1Z")]
+    for (satellite_system, code) in [
+        ('S', "L1C"),
+        ('G', "L1Y"),
+        ('E', "L1A"),
+        ('J', "L1Z"),
+        # L1Sb is a code of RINEX 3.05 only, the M code of the RMP antenna of 4.02 only.
+        ('J', "L1B"),
+        ('G', "L1R"),
+    ]
         @test isnothing(RINEXParser.reference_code(satellite_system, code))
         @test isnothing(phase_correction(satellite_system, code))
     end
+    # The codes RINEX 4 added to the table.
+    @test phase_correction('J', "L1E") === phase_correction('I', "L1D") === 0.0
+    @test RINEXParser.reference_code('I', "L1P") == "L1D"
+    @test isnothing(phase_correction('I', "L1P"))
+    # A 3.05 file, which alone states a shift, does not have them.
+    @test_throws ArgumentError PhaseShift('I', "L1P", 0.0)
     @test_throws ArgumentError RINEXParser.reference_code('G', "C1C")
     @test_throws ArgumentError RINEXParser.reference_code('C', "L1I")
     @test_throws ArgumentError phase_correction('X', "L1C")
 
-    # Every entry is a carrier phase of Tables 14-20, in one group only,
+    # Every entry is a carrier phase of either version, in one group only,
     # and each group leads with its reference.
     for (satellite_system, groups) in RINEXParser.PHASE_ALIGNMENT_GROUPS
         codes = [first(entry) for group in groups for entry in group]
         @test allunique(codes)
         @test all(
-            code -> RINEXParser.check_carrier_phase_code(satellite_system, code) == code,
+            code ->
+                RINEXParser.check_carrier_phase_code(satellite_system, code, 4.02) == code,
             codes,
         )
         @test all(group -> last(first(group)) === 0.0, groups)
@@ -708,7 +729,7 @@ end
             obs_codes = obs_codes,
             phase_shifts = aligned_phase_shifts(obs_codes),
         )
-        RinexObsWriter(IOBuffer(), header) isa RinexObsWriter
+        RinexObsWriter(IOBuffer(), header; version = 3.05) isa RinexObsWriter
     end
     # The header states a shift for a carrier phase as `accepts` does, so a
     # rejection comes from the code and not from a missing PhaseShift.
@@ -720,7 +741,8 @@ end
                 RinexObsHeader(
                     obs_codes = obs_codes,
                     phase_shifts = aligned_phase_shifts(obs_codes),
-                ),
+                );
+                version = 3.05,
             )
             false
         catch error

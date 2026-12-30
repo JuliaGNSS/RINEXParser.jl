@@ -8,6 +8,8 @@ supertype or conversion to a built-in ephemeris is required.
 | `RINEXParser.satellite_system(eph)` | RINEX constellation character | Required |
 | `RINEXParser.dedupe_key(eph)` | Tuple identifying a distinct record | Required |
 | `RINEXParser.orbit_lines(eph)` | Tuples of up to four values per orbit line | Required |
+| `RINEXParser.navigation_message_type(eph)` | The message of the record header line, `"LNAV"` | Required for RINEX 4.02 |
+| `RINEXParser.first_version(eph)` | The RINEX version that introduced the record | `3.05` |
 | `RINEXParser.clock_coefficients(eph)` | Three clock coefficients | `(eph.af0, eph.af1, eph.af2)` |
 
 These qualified, unexported methods form the supported extension interface.
@@ -30,6 +32,9 @@ the transmission time. Section 5.4.3 asks for a new record when the contents
 change, and health or data validity can change without the issue of data, so a
 key of satellite, issue of data and reference time is not sufficient. The
 built-in types use every field but the transmission time.
+
+Contents that were written before are skipped, unless `write_ephemeris!` is given the
+`source` of the record and this source changed back to them.
 
 Keep constellation and unit conversions in the adapter. RINEX constellation
 characters and observation codes describe the file format; signal types
