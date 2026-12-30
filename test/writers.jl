@@ -79,7 +79,7 @@ end
     # The navigation file starts with the observations of its session.
     @test file_path(nav) == joinpath(directory, "ROOF00DEU_R_20201601000_00U_MN.rnx")
     @test sort(readdir(directory)) == basename.(sort([file_path(obs), file_path(nav)]))
-    @test startswith(read(file_path(obs), String), "     3.05")
+    @test startswith(read(file_path(obs), String), "     4.02")
 
     # A name that is taken is not overwritten unless asked to; the data stays
     # where it was, and close reports it rather than failing the writer.
@@ -208,7 +208,7 @@ end
     @test_throws ArgumentError write_ephemeris!(RinexNavWriter(IOBuffer()), bad)
 
     io = IOBuffer()
-    RinexNavWriter(io; overflow = :skip) do writer
+    RinexNavWriter(io; version = 3.05, overflow = :skip) do writer
         # Warned about once, however often the record is offered again.
         @test !(@test_logs (:warn, r"G13 is NaN.*left out") write_ephemeris!(writer, bad))
         @test !(@test_logs write_ephemeris!(writer, bad))

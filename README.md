@@ -1,22 +1,37 @@
 # RINEXParser.jl
 
-Streaming writer for RINEX 3.05 GNSS files: observation files (pseudorange,
+Streaming writer for RINEX 4.02 and 3.05 GNSS files: observation files (pseudorange,
 carrier phase, Doppler, signal strength) and navigation files (broadcast
-ephemerides plus ionosphere and time-system corrections), plus the long
+ephemerides plus ionosphere, time-system and Earth orientation data), plus the long
 filenames the files are named by.
 
 The package is receiver-agnostic: it consumes plain record types and depends
 on the standard library only. It follows the design of RTKLIB's `rinex.c` (a
 standalone format library) combined with GNSS-SDR's runtime model: headers
 are written lazily with the first record, observation epochs stream as they
-happen, and ephemerides are deduplicated. Output has been cross-validated
-against RTKLIB's RINEX reader. GPS, Galileo and BeiDou are implemented; the
-record types carry the satellite-system character throughout, so further
-constellations can be added without breaking the API.
+happen, and ephemerides are deduplicated. RINEX 3.05 output has been
+cross-validated against RTKLIB's RINEX reader, 4.02 output against that of
+PocketSDR's RTKLIB. GPS, Galileo and BeiDou are implemented; the record types
+carry the satellite-system character throughout, so further constellations
+can be added without breaking the API.
 
 See the [documentation](https://JuliaGNSS.github.io/RINEXParser.jl/dev/) for
 the API reference, and [CONTRIBUTING.md](CONTRIBUTING.md) for formatting,
 tests, and release conventions.
+
+## RINEX versions
+
+The writers write RINEX 4.02, the current version, unless given `version = 3.05`:
+
+```julia
+RinexNavWriter("data.nav", header; version = 3.05)
+```
+
+RINEX 4 changed the navigation file: every record names its message, the CNAV
+messages have records, and the ionosphere models and system time offsets are
+records rather than header lines. Many programs, RTKLIB among them, do not read
+it yet and may misread it without an error; write 3.05 for those, the last of the
+version 3 series. The observation file hardly changed.
 
 ## Observation files
 
@@ -65,11 +80,14 @@ end
   loss-of-lock and signal-strength indicators, or `nothing`; a value that is
   not finite is written blank.
 - Carrier phases must be aligned with the reference signal of their band
-  (Table A23). Name every phase code whose `phase_correction` is not zero in
+  (Table A45, in 3.05 Table A23). RINEX 4 takes that as given; for a 3.05 file name
+  every phase code whose `phase_correction` is not zero in
   the header's `phase_shifts`, e.g. `PhaseShift('G', "L2S", -0.25)`, or the
   writer rejects the header; see `?PhaseShift`.
-- Observation codes are checked against the codes RINEX 3.05 defines (Tables
-  14-20): BDS B1I is `C2I`, not `C1I`.
+- Observation codes are checked against the codes the RINEX version defines:
+  BDS B1I is `C2I`, not `C1I`.
+- `picoseconds = true` writes the epochs to the picosecond, in the field RINEX 4.02
+  added for it.
 - The header is written with the first epoch, which also fills in
   `time_of_first_obs`. Until then `set_header!(writer; approx_position,
   leap_seconds)` completes it, and `header_written(writer)` says whether it
@@ -83,6 +101,28 @@ end
 ## Navigation files
 
 ```julia
+RinexNavWriter("data.nav", RinexNavHeader(leap_seconds = 18)) do writer
+    write_ephemeris!(writer, GPSEphemeris(;
+        prn = 13,
+        af0 = ..., af1 = ..., af2 = ...,
+        iode = ..., crs = ..., deltan = ..., m0 = ...,
+        # ... remaining Keplerian elements, see ?GPSEphemeris
+        navigation_times('G'; week, transmission_time, toe, toc)...,
+    ))
+    write_system_message!(writer, KlobucharIonosphere(;
+        satellite_system = 'G', prn = 13, message_type = "LNAV",
+        transmission_epoch, alpha = (α0, α1, α2, α3), beta = (β0, β1, β2, β3),
+    ))
+    write_system_message!(writer, SystemTimeOffset(;
+        satellite_system = 'G', prn = 13, message_type = "LNAV", type = "GPUT",
+        reference_epoch, transmission_time, a0, a1,
+    ))
+end
+```
+
+In a 3.05 file the ionosphere and the time offsets are part of the header instead:
+
+```julia
 header = RinexNavHeader(
     ionospheric_corrections = [
         IonosphericCorrection("GPSA", (α0, α1, α2, α3)),  # Klobuchar
@@ -91,15 +131,8 @@ header = RinexNavHeader(
     time_system_corrections = [TimeSystemCorrection("GPUT", a0, a1, t_ot, week)],
     leap_seconds = 18,
 )
-
-RinexNavWriter("data.nav", header) do writer
-    write_ephemeris!(writer, GPSEphemeris(;
-        prn = 13,
-        af0 = ..., af1 = ..., af2 = ...,
-        iode = ..., crs = ..., deltan = ..., m0 = ...,
-        # ... remaining Keplerian elements, see ?GPSEphemeris
-        navigation_times('G'; week, transmission_time, toe, toc)...,
-    ))
+RinexNavWriter("data.nav", header; version = 3.05) do writer
+    # ...
 end
 ```
 
@@ -107,6 +140,10 @@ end
   BDS D1/D2. `galileo_data_sources` and `galileo_sv_health` assemble the
   Galileo bit fields. BDS records are in BDT, and their ionospheric records
   carry the mandatory `time_mark` and `prn`.
+- `GPSCNAVEphemeris`, `GPSCNAV2Ephemeris` and `BeiDouCNAV1Ephemeris` to
+  `BeiDouCNAV3Ephemeris` write the CNAV messages, `EarthOrientation` the Earth
+  orientation parameters and `NeQuickGIonosphere` and `BDGIMIonosphere` the other
+  ionosphere models. All of them need RINEX 4.02.
 - `navigation_times` derives a record's week, `toc` and transmission time
   from the broadcast week and seconds of week, across a week crossover too.
 - An ephemeris that repeats a written record is skipped, so every decoded
@@ -123,27 +160,39 @@ end
 
 ## From GNSSDecoder and GNSSSignals
 
-With GNSSDecoder.jl and GNSSSignals.jl loaded,
-`rinex_ephemeris(decoder; approximate_year)` converts a decoded navigation
-message into its record, and `add_header_records!(header, decoder;
-approximate_year)` collects the corrections and leap seconds it carries.
-`approximate_year`, the year of the observation, resolves the 1024-week
-rollover of the GPS L1 C/A week through GNSSDecoder's `get_broadcast_week`;
-it is required for every decoder, as there.
+With GNSSDecoder.jl and GNSSSignals.jl loaded, `write_navigation!` writes everything the
+decoders have decoded, in the version of the writer:
 
 ```julia
 using GNSSDecoder, GNSSSignals, RINEXParser
 
-header = RinexNavHeader(; satellite_system = 'G')
-RinexNavWriter("data.nav"; overflow = :skip) do writer
-    for decoder in decoders
-        add_header_records!(header, decoder; approximate_year = 2026)
-        header_written(writer) || set_header!(writer, header)
-        eph = rinex_ephemeris(decoder; approximate_year = 2026)
-        isnothing(eph) || write_ephemeris!(writer, eph)
-    end
+header = RinexNavHeader(; leap_seconds = 18)
+RinexNavWriter("data.nav", header; overflow = :skip) do writer
+    # ... whenever the decoders have decoded something
+    write_navigation!(writer, decoders; approximate_year = 2026)
 end
 ```
+
+Call it as often as you like: what the file has already is left out. `approximate_year`,
+the year of the observation, resolves the 1024-week rollover of the GPS L1 C/A week through
+GNSSDecoder's `get_broadcast_week`; it is required for every decoder, as there.
+
+A receiver that writes its files on a task of its own splits the call: it collects the
+records where it decodes and hands them to that task. They share nothing with the decoders.
+
+```julia
+records = navigation_records(decoders; approximate_year = 2026, version = 4.02)
+write_navigation!(writer, records)  # on the other task
+```
+
+The leap seconds are compulsory in a 4.02 file, but GPS LNAV broadcasts them only every
+12.5 minutes, so give them in the header where they are known. In a 3.05 file the
+ionosphere and time system corrections are part of the header too, and those decoded
+after the first ephemeris are left out.
+
+Its parts are there for files put together differently: `rinex_ephemeris` converts a
+decoded message into its record, `system_messages` gives the time offsets, Earth orientation
+and ionosphere model it carries, and `add_header_records!` collects the header records.
 
 With GNSSSignals.jl loaded, `observation_code('L', BeiDouB1I()) == "L2I"`
 names the observables of a signal, `observation_codes(signals)` the
@@ -153,7 +202,7 @@ too.
 
 ## File names
 
-`rinex_filename` builds the long filename (RINEX 3.05 appendix A1) from the
+`rinex_filename` builds the long filename (Table A1, the same in both versions) from the
 header of the file; the fields the header does not determine are keywords:
 
 ```julia

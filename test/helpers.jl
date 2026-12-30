@@ -1,6 +1,8 @@
-function written_lines(f, writer_type, args...)
+# The tests of the record layouts are written against RINEX 3.05, so that is the version
+# here unless one is given; rinex4.jl has those of what RINEX 4.02 changed.
+function written_lines(f, writer_type, args...; version = 3.05, keywords...)
     io = IOBuffer()
-    writer_type(f, io, args...)
+    writer_type(f, io, args...; version, keywords...)
     readlines(seekstart(io))
 end
 
@@ -135,4 +137,5 @@ end
 RINEXParser.satellite_system(::MinimalEphemeris) = 'J'
 RINEXParser.dedupe_key(eph::MinimalEphemeris) =
     (RINEXParser.satellite_system(eph), eph.prn, eph.toe)
+RINEXParser.navigation_message_type(::MinimalEphemeris) = "LNAV"
 RINEXParser.orbit_lines(eph::MinimalEphemeris) = ((eph.toe,),)

@@ -23,16 +23,16 @@ function check_phase_shift_satellites(satellite_system::Char, code, satellites)
     satellites
 end
 
-# The signals of RINEX 3.05 Tables 14-20: per system, each band with the
+# The signals of RINEX 4.02 Tables 10-16: per system, each band with the
 # attributes (tracking modes or channels) it is tracked with. Every signal
 # carries the four observation types C, L, D and S, except the codeless
 # tracking of GPS, which measures no pseudorange.
 const OBSERVATION_SIGNALS = Dict(
-    'G' => ('1' => "CSLXPWYMN", '2' => "CDSLXPWYMN", '5' => "IQX"),
+    'G' => ('1' => "CSLXPWYMNR", '2' => "CDSLXPWYMNR", '5' => "IQX"),
     'R' => ('1' => "CP", '4' => "ABX", '2' => "CP", '6' => "ABX", '3' => "IQX"),
     'E' => ('1' => "ABCXZ", '5' => "IQX", '7' => "IQX", '8' => "IQX", '6' => "ABCXZ"),
     'S' => ('1' => "C", '5' => "IQX"),
-    'J' => ('1' => "CSLXZB", '2' => "SLX", '5' => "IQXDPZ", '6' => "SLXEZ"),
+    'J' => ('1' => "CESLXZ", '2' => "SLX", '5' => "IQXDPZ", '6' => "SLXEZ"),
     'C' => (
         '2' => "IQX",
         '1' => "DPXSLZ",
@@ -41,28 +41,50 @@ const OBSERVATION_SIGNALS = Dict(
         '8' => "DPX",
         '6' => "IQXDPZ",
     ),
-    'I' => ('5' => "ABCX", '9' => "ABCX"),
+    'I' => ('1' => "DPX", '5' => "ABCX", '9' => "ABCX"),
+)
+
+# Those of RINEX 3.05 Tables 14-20, which differ for three systems: without the
+# GPS M code of the RMP antenna and the NavIC L1 signals, and for QZSS without
+# L1 C/B but with the L1Sb that RINEX 4.02 leaves to the SBAS codes.
+const LEGACY_OBSERVATION_SIGNALS = merge(
+    OBSERVATION_SIGNALS,
+    Dict(
+        'G' => ('1' => "CSLXPWYMN", '2' => "CDSLXPWYMN", '5' => "IQX"),
+        'J' => ('1' => "CSLXZB", '2' => "SLX", '5' => "IQXDPZ", '6' => "SLXEZ"),
+        'I' => ('5' => "ABCX", '9' => "ABCX"),
+    ),
 )
 
 const OBSERVATION_CODE_TABLES =
+    Dict('G' => 10, 'R' => 11, 'E' => 12, 'S' => 13, 'J' => 14, 'C' => 15, 'I' => 16)
+const LEGACY_OBSERVATION_CODE_TABLES =
     Dict('G' => 14, 'R' => 15, 'E' => 16, 'S' => 17, 'J' => 18, 'C' => 19, 'I' => 20)
 
 """
-    check_observation_code(satellite_system, code) -> code
+    check_observation_code(satellite_system, code, version = 4.02) -> code
 
-Return the observation code `code`, or throw an `ArgumentError` if
-RINEX 3.05 does not define it for `satellite_system`. A code is a type, a band
-and an attribute, and only the combinations of Tables 14-20 are known
+Return the observation code `code`, or throw an `ArgumentError` if RINEX
+`version` does not define it for `satellite_system`. A code is a type, a band
+and an attribute, and only the combinations of the code tables (4.02 Tables
+10-16, 3.05 Tables 14-20) are known
 tracking modes, which section 5.2.17 makes the only ones a file may carry:
 BDS B1I is `2I` rather than `1I`, and Galileo E5b and BDS B2b share band 7
 under attributes of their own. The one other code the format admits
 is the receiver channel number `X`, whose attribute is blank (section
 5.3.4).
 """
-function check_observation_code(satellite_system::Char, code::AbstractString)
+function check_observation_code(
+    satellite_system::Char,
+    code::AbstractString,
+    version::Float64 = DEFAULT_VERSION,
+)
     name = SATELLITE_SYSTEM_NAMES[satellite_system]
-    table = "RINEX 3.05 Table $(OBSERVATION_CODE_TABLES[satellite_system])"
-    signals = OBSERVATION_SIGNALS[satellite_system]
+    all_signals, tables =
+        is_version_4(version) ? (OBSERVATION_SIGNALS, OBSERVATION_CODE_TABLES) :
+        (LEGACY_OBSERVATION_SIGNALS, LEGACY_OBSERVATION_CODE_TABLES)
+    table = "RINEX $version Table $(tables[satellite_system])"
+    signals = all_signals[satellite_system]
     bands = join(first.(signals), ", ")
     (length(code) == 3 && first(code) in "CLDSX") || throw(
         ArgumentError(
@@ -108,14 +130,18 @@ end
 # Return the observation code `code` if it is a carrier phase of
 # `satellite_system`, which is what a phase shift and the alignment of Table
 # A23 are given for.
-function check_carrier_phase_code(satellite_system::Char, code::AbstractString)
+function check_carrier_phase_code(
+    satellite_system::Char,
+    code::AbstractString,
+    version::Float64 = LEGACY_VERSION,
+)
     startswith(code, "L") || throw(
         ArgumentError(
             "A phase shift corrects a carrier phase, so \"$code\" is not a code " *
             "it can be given for; carrier phase codes start with \"L\"",
         ),
     )
-    check_observation_code(satellite_system, code)
+    check_observation_code(satellite_system, code, version)
 end
 
 # RINEX 3.05 Table A23: per system, the groups of carrier phases aligned to
@@ -166,6 +192,8 @@ const PHASE_ALIGNMENT_GROUPS = Dict(
     ),
     'J' => (
         ("L1C" => 0.0, "L1S" => nothing, "L1L" => 0.25, "L1X" => 0.25),
+        # L1 C/B, a reference of its own since RINEX 4 (Table A45).
+        ("L1E" => 0.0,),
         ("L2S" => 0.0, "L2L" => 0.0, "L2X" => 0.0),
         ("L5I" => 0.0, "L5Q" => -0.25, "L5X" => nothing),
         ("L5D" => 0.0, "L5P" => -0.25, "L5Z" => nothing),
@@ -183,6 +211,8 @@ const PHASE_ALIGNMENT_GROUPS = Dict(
         ("L6D" => 0.0, "L6P" => nothing, "L6Z" => nothing),
     ),
     'I' => (
+        # NavIC L1 came with RINEX 4, whose Table A45 gives no corrections.
+        ("L1D" => 0.0, "L1P" => nothing, "L1X" => nothing),
         ("L5A" => 0.0, "L5C" => 0.0, "L5X" => nothing),
         ("L9A" => 0.0, "L9C" => 0.0, "L9X" => nothing),
     ),
@@ -200,8 +230,13 @@ const PHASE_ALIGNMENT = Dict{Tuple{Char,String},Tuple{String,Union{Nothing,Float
 # `satellite_system`, or `nothing` for a code the table leaves out.
 function phase_alignment_entry(satellite_system::Char, code::AbstractString)
     check_satellite_system(satellite_system)
-    check_carrier_phase_code(satellite_system, code)
-    get(PHASE_ALIGNMENT, (satellite_system, String(code)), nothing)
+    entry = get(PHASE_ALIGNMENT, (satellite_system, String(code)), nothing)
+    isnothing(entry) || return entry
+    # A code left out has to be one of either version. RINEX 4.02 has every code of 3.05
+    # but the L1Sb of QZSS, whose own new code is in the table.
+    version = satellite_system == 'J' ? LEGACY_VERSION : DEFAULT_VERSION
+    check_carrier_phase_code(satellite_system, code, version)
+    nothing
 end
 
 """
@@ -236,7 +271,11 @@ whose correction depends on the satellite (GPS `L2C`, QZSS `L1S`), or one it
 states no alignment for at all (all of SBAS, the restricted GPS Y and M and
 Galileo A and Z signals, QZSS `L1B` and `L1Z`, NavIC `L5B` and `L9B`).
 
-See [`PhaseShift`](@ref) for which codes a header has to state a shift for.
+RINEX 4.02 asks for the same alignment (Table A45), naming the references
+without the corrections. Of the codes it added, QZSS `L1E` and NavIC `L1D` are
+references, NavIC `L1P` and `L1X` are aligned to `L1D` by an amount it does not give, and
+GPS `L1R` and `L2R` are restricted. See [`PhaseShift`](@ref) for which codes the header of a
+3.05 file has to state a shift for.
 """
 function phase_correction(satellite_system::Char, code::AbstractString)
     found = phase_alignment_entry(satellite_system, code)
@@ -252,7 +291,11 @@ reference signal of its band (RINEX 3.05 Table A23). `satellites` names the
 satellite numbers the correction applies to; an empty list means every
 satellite of the system, which is the usual case.
 
-The record has three readings (section 5.2.12):
+RINEX 4 deprecated the record: a 4.02 file does not carry it, and needs no
+`PhaseShift`. Its phases have to be aligned all the same (section 5.2.12), which
+the writer then takes on trust.
+
+In a 3.05 file the record has three readings (section 5.2.12):
 
   - a **correction** (`-0.25`): this was added to align the phase,
   - **zero**: the phase arrived aligned (from the receiver, or a stream such
@@ -261,7 +304,7 @@ The record has three readings (section 5.2.12):
     band or aligned to it with "None". A code no `PhaseShift` names is
     written so.
 
-So a header has to name every phase code Table A23 aligns with a
+So the header of a 3.05 file has to name every phase code Table A23 aligns with a
 correction other than zero, and the writer rejects one that does not. The
 correction is [`phase_correction`](@ref) for a receiver that applied the
 ICD value; where that is `nothing` but the table requires the phase aligned,
@@ -312,7 +355,7 @@ PhaseShift(
 """
     RinexObsHeader(; obs_codes, kwargs...)
 
-Header of a RINEX 3.05 observation file.
+Header of a RINEX observation file.
 
 `obs_codes` maps each satellite system character to the ordered list of
 observation codes (RINEX table A2, e.g. `"C1C"`, `"L1C"`, `"D1C"`,
@@ -323,10 +366,10 @@ to keep the system order deterministic:
 
 `phase_shifts` carries the [`PhaseShift`](@ref) records of the carrier
 phases that were aligned with the reference signal of their band; see
-[`PhaseShift`](@ref) for which codes need one.
+[`PhaseShift`](@ref) for which codes need one. Only a 3.05 file carries them.
 
 `signal_strength_unit` is the unit of the `S` observations, written to the
-optional `SIGNAL STRENGTH UNIT` record; `"DBHZ"` is the one RINEX 3.05
+optional `SIGNAL STRENGTH UNIT` record; `"DBHZ"` is the one RINEX
 defines. Left as `nothing`, the record is omitted and the unit is
 receiver-dependent as far as a reader knows.
 
@@ -341,9 +384,14 @@ GLONASS slot as `slot => channel`, for the mandatory `GLONASS SLOT / FRQ #`
 record; a GLONASS satellite that has observations in an epoch has to be in
 the list, or a reader cannot reconstruct its carrier frequency.
 `glonass_code_phase_biases` are the code-phase biases in meters of `C1C`,
-`C1P`, `C2C` and `C2P` for the mandatory `GLONASS COD/PHS/BIS` record:
-zeros for data that is aligned, and `nothing`, the default, for biases that
-are not known, which writes the record blank.
+`C1P`, `C2C` and `C2P` for the `GLONASS COD/PHS/BIS` record, mandatory in a
+3.05 file: zeros for data that is aligned, and `nothing`, the default, for biases
+that are not known, which writes the record blank. RINEX 4 deprecated it, and a
+4.02 file does not carry it.
+
+`doi`, `license` and `station_information` cite the data set, state the license of
+its use and link the station's metadata, the last two as lines of up to 60
+characters. Their records came with RINEX 4, so a 3.05 writer rejects them.
 
 `time_of_first_obs` may be left as `nothing`; it is then taken from the
 first epoch passed to [`write_epoch!`](@ref) and assigned to the header, so
@@ -379,6 +427,9 @@ Base.@kwdef mutable struct RinexObsHeader
     glonass_slots::Vector{Pair{Int,Int}} = Pair{Int,Int}[]
     glonass_code_phase_biases::Union{Nothing,NTuple{4,Float64}} = nothing
     leap_seconds::Union{Nothing,LeapSeconds} = nothing
+    doi::Union{Nothing,String} = nothing
+    license::Vector{String} = String[]
+    station_information::Vector{String} = String[]
 end
 
 """
@@ -591,9 +642,10 @@ ObsEpoch(
 ) = ObsEpoch(time, fractional_second, flag, clock_offset, collect(satellites))
 
 """
-    RinexObsWriter(target, header::RinexObsHeader; overflow = :throw)
+    RinexObsWriter(target, header::RinexObsHeader; version = 4.02,
+        overflow = :throw, picoseconds = false)
 
-Streaming writer for a RINEX 3.05 observation file. `target` is a path, an
+Streaming writer for a RINEX observation file of `version` 4.02 or 3.05. `target` is a path, an
 `IO`, or a [`RinexDirectory`](@ref) that names the file by the long
 filename convention when it is closed. The header is written lazily on the
 first [`write_epoch!`](@ref), so `time_of_first_obs` can be filled in from
@@ -611,6 +663,11 @@ offset too wide for its field. `:throw` rejects the epoch with an
 not available, and warns once per observation code of a system. An epoch is
 checked whole before any of it is written, so a rejected one leaves the
 file as it was.
+
+`picoseconds = true` writes the epochs to the picosecond, in the field RINEX 4.02
+added behind the receiver clock offset; the seconds are then cut to their seven
+decimals rather than rounded. Without it, or in a 3.05 file, an epoch is rounded to
+0.1 µs.
 """
 mutable struct RinexObsWriter{T<:IO}
     io::T
@@ -626,62 +683,71 @@ mutable struct RinexObsWriter{T<:IO}
     # `RinexDirectory` moves it to its name on `close`.
     path::Union{Nothing,String}
     directory::Union{Nothing,RinexDirectory}
+    version::Float64
+    picoseconds::Bool
 end
-function RinexObsWriter(io::IO, header::RinexObsHeader; overflow::Symbol = :throw)
-    check_writer(header, overflow)
-    obs_writer(io, header, overflow, false, nothing, nothing)
+function RinexObsWriter(io::IO, header::RinexObsHeader; keywords...)
+    options = check_writer(header; keywords...)
+    obs_writer(io, header, options, false, nothing, nothing)
 end
-function RinexObsWriter(
-    path::AbstractString,
-    header::RinexObsHeader;
-    overflow::Symbol = :throw,
-)
-    check_writer(header, overflow)
-    obs_writer(open(path, "w"), header, overflow, true, String(path), nothing)
+function RinexObsWriter(path::AbstractString, header::RinexObsHeader; keywords...)
+    options = check_writer(header; keywords...)
+    obs_writer(open(path, "w"), header, options, true, String(path), nothing)
 end
-function RinexObsWriter(
-    target::RinexDirectory,
-    header::RinexObsHeader;
-    overflow::Symbol = :throw,
-)
+function RinexObsWriter(target::RinexDirectory, header::RinexObsHeader; keywords...)
     isnothing(target.session) || throw(
         ArgumentError(
             "An observation file is named after its own first epoch, so its " *
             "RinexDirectory takes no session",
         ),
     )
-    check_writer(header, overflow)
+    options = check_writer(header; keywords...)
     # Checked now rather than when the name is needed on `close`.
     file_name(header, target; fallback = DateTime(2000))
     path, io = open_temporary(target)
-    obs_writer(io, header, overflow, true, path, target)
+    obs_writer(io, header, options, true, path, target)
 end
 
 # Checked by every constructor before it opens a file, so that a writer it
 # rejects leaves none behind, and a bad header does not surface from the
-# lazy header write inside `close`.
-function check_writer(header, overflow)
-    check_obs_header(header)
+# lazy header write inside `close`. Returns the options, the keywords of the
+# constructors with their defaults.
+function check_writer(
+    header;
+    version::Real = DEFAULT_VERSION,
+    overflow::Symbol = :throw,
+    picoseconds::Bool = false,
+)
+    version = check_version(version)
+    check_obs_header(header, version)
     overflow in (:throw, :blank) || throw(
         ArgumentError(
             "overflow is :throw to reject a value too wide for its field or :blank to " *
             "write it blank, not :$overflow",
         ),
     )
-    nothing
+    (picoseconds && !is_version_4(version)) && throw(
+        ArgumentError(
+            "The picoseconds of an epoch have a field since RINEX 4.02, not in " *
+            "version $version",
+        ),
+    )
+    (; version, overflow, picoseconds)
 end
 
-function obs_writer(io, header, overflow, owns_io, path, directory)
+function obs_writer(io, header, options, owns_io, path, directory)
     RinexObsWriter(
         io,
         header,
         false,
         owns_io,
         RecordBuffer(),
-        overflow,
+        options.overflow,
         Set{Tuple{Char,String}}(),
         path,
         directory,
+        options.version,
+        options.picoseconds,
     )
 end
 
@@ -706,7 +772,7 @@ function with_writer(f, writer)
     result
 end
 
-function check_obs_header(header::RinexObsHeader)
+function check_obs_header(header::RinexObsHeader, version::Float64)
     # Data lines are matched to the first list of their system, so a second
     # list of a system, or a second entry of a code, would describe columns
     # no data line has.
@@ -719,7 +785,7 @@ function check_obs_header(header::RinexObsHeader)
             ),
         )
         for (j, code) in enumerate(codes)
-            check_observation_code(satellite_system, code)
+            check_observation_code(satellite_system, code, version)
             code in view(codes, 1:(j-1)) && throw(
                 ArgumentError(
                     "Observation code \"$code\" is declared twice for satellite system " *
@@ -741,6 +807,7 @@ function check_obs_header(header::RinexObsHeader)
     check_header_field(header.antenna_type, 20, "The antenna type")
     isnothing(header.signal_strength_unit) ||
         check_header_field(header.signal_strength_unit, 20, "The signal strength unit")
+    check_dataset_metadata(header, version)
     for (i, (slot, channel)) in enumerate(header.glonass_slots)
         check_satellite_number('R', slot)
         -7 <= channel <= 6 || throw(
@@ -785,6 +852,8 @@ function check_obs_header(header::RinexObsHeader)
             )
         end
     end
+    # RINEX 4 does not state the shifts.
+    is_version_4(version) && return nothing
     # A phase code no shift names is written blank, which says it needed no
     # correction. A shift for some of the satellites names it as well, see
     # `PhaseShift`.
@@ -873,7 +942,7 @@ was for code that keeps reading it.
 """
 function set_header!(writer::RinexObsWriter, header::RinexObsHeader)
     check_header_unwritten(writer)
-    check_obs_header(header)
+    check_obs_header(header, writer.version)
     writer.header = header
     writer
 end
@@ -935,8 +1004,8 @@ function write_obs_header(writer::RinexObsWriter, first_epoch_time, first_epoch_
     header = writer.header
     # Checked again: the header is mutable, so its fields may have changed
     # since the writer was created.
-    check_obs_header(header)
-    version_type_line(io, "OBSERVATION DATA", first.(header.obs_codes))
+    check_obs_header(header, writer.version)
+    version_type_line(io, writer.version, "OBSERVATION DATA", first.(header.obs_codes))
     program_line(io, header.program, header.run_by)
     header_line(io, header.marker_name, "MARKER NAME")
     header_line(io, header.marker_type, "MARKER TYPE")
@@ -955,6 +1024,7 @@ function write_obs_header(writer::RinexObsWriter, first_epoch_time, first_epoch_
     end
     content = join(Printf.format(FMT_F14_4, x) for x in header.antenna_delta_hen)
     header_line(io, content, "ANTENNA: DELTA H/E/N")
+    dataset_metadata_lines(io, header)
     for (satellite_system, codes) in header.obs_codes
         for (i, chunk) in enumerate(Iterators.partition(codes, 13))
             lead = i == 1 ? string(satellite_system, "  ", lpad(length(codes), 3)) : " "^6
@@ -979,7 +1049,12 @@ function write_obs_header(writer::RinexObsWriter, first_epoch_time, first_epoch_
         fraction = 0.0
     end
     if !isnothing(header.time_of_first_obs)
-        t, seconds = epoch_minute_seconds(header.time_of_first_obs, fraction)
+        # Cut or rounded as the epoch itself is, so that it is not the later one.
+        t, seconds = if writer.picoseconds
+            epoch_minute_picoseconds(header.time_of_first_obs, fraction)
+        else
+            epoch_minute_seconds(header.time_of_first_obs, fraction)
+        end
         content =
             lpad(year(t), 6) *
             lpad(month(t), 6) *
@@ -994,9 +1069,23 @@ function write_obs_header(writer::RinexObsWriter, first_epoch_time, first_epoch_
     if !isnothing(header.clock_offset_applied)
         header_line(io, lpad(Int(header.clock_offset_applied), 6), "RCV CLOCK OFFS APPL")
     end
-    # One record per carrier phase, which the format makes mandatory: the
-    # correction that aligned it, or a blank saying it needed none. See
-    # `PhaseShift` for what each of them claims.
+    # RINEX 4 deprecated the phase shifts and the GLONASS biases, and encoders
+    # are to ignore them (Table A2).
+    is_version_4(writer.version) || phase_shift_records(io, header)
+    glonass_slot_lines(io, header.glonass_slots)
+    is_version_4(writer.version) || glonass_bias_line(io, header.glonass_code_phase_biases)
+    if !isnothing(header.leap_seconds)
+        content = leap_seconds_content(header.leap_seconds, writer.version)
+        header_line(io, content, "LEAP SECONDS")
+    end
+    header_line(io, "", "END OF HEADER")
+    writer.header_written = true
+end
+
+# One record per carrier phase, which RINEX 3 makes mandatory: the correction
+# that aligned it, or a blank saying it needed none. See `PhaseShift` for what
+# each of them claims.
+function phase_shift_records(io::IO, header::RinexObsHeader)
     for (satellite_system, codes) in header.obs_codes, code in codes
         startswith(code, "L") || continue
         stated = false
@@ -1009,13 +1098,6 @@ function write_obs_header(writer::RinexObsWriter, first_epoch_time, first_epoch_
         end
         stated || phase_shift_lines(io, satellite_system, code, nothing)
     end
-    glonass_slot_lines(io, header.glonass_slots)
-    glonass_bias_line(io, header.glonass_code_phase_biases)
-    if !isnothing(header.leap_seconds)
-        header_line(io, leap_seconds_content(header.leap_seconds), "LEAP SECONDS")
-    end
-    header_line(io, "", "END OF HEADER")
-    writer.header_written = true
 end
 
 # `I3,1X,8(A1,I2.2,1X,I2,1X)`, continued past the count for more than
@@ -1135,7 +1217,11 @@ written yet.
 """
 function write_epoch!(writer::RinexObsWriter, epoch::ObsEpoch)
     record = start_record!(writer.record)
-    t, seconds = epoch_minute_seconds(epoch.time, epoch.fractional_second)
+    t, seconds, picoseconds = if writer.picoseconds
+        epoch_minute_picoseconds(epoch.time, epoch.fractional_second)
+    else
+        epoch_minute_seconds(epoch.time, epoch.fractional_second)..., 0
+    end
     add_char!(record, '>')
     add_char!(record, ' ')
     add_epoch_date!(record, t)
@@ -1143,12 +1229,15 @@ function write_epoch!(writer::RinexObsWriter, epoch::ObsEpoch)
     add_blanks!(record, 2)
     add_integer!(record, epoch.flag, 1)
     add_integer!(record, length(epoch.satellites), 3)
+    # Whether the clock offset takes its columns, which the picoseconds follow.
+    offset_written = false
     if !isnothing(epoch.clock_offset)
         offset = epoch.clock_offset
         description = "Receiver clock offset of the epoch"
         if fits_fixed_field(offset, 12, 15)
             add_blanks!(record, 6)
             add_field!(record, FMT_F15_12, offset)
+            offset_written = true
         elseif writer.overflow == :blank
             # The field is optional, so blank is an offset that is not
             # reported.
@@ -1157,11 +1246,16 @@ function write_epoch!(writer::RinexObsWriter, epoch::ObsEpoch)
             fixed_field_error(description, offset, 12, 15)
         end
     end
+    if writer.picoseconds
+        # `6X,F15.12,1X,I5.5`
+        add_blanks!(record, offset_written ? 1 : 22)
+        add_integer!(record, picoseconds, 5, UInt8('0'))
+    end
     end_line!(record)
     if !isnothing(epoch.clock_offset) && isnothing(writer.header.clock_offset_applied)
         throw(
             ArgumentError(
-                "The epoch reports a receiver clock offset, which RINEX 3.05 only " *
+                "The epoch reports a receiver clock offset, which RINEX only " *
                 "allows with the RCV CLOCK OFFS APPL record; set the header's " *
                 "clock_offset_applied to say whether the offset was applied",
             ),

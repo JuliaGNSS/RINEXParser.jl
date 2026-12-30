@@ -30,10 +30,21 @@ LeapSeconds
 GPSEphemeris
 GalileoEphemeris
 BeiDouEphemeris
+GPSCNAVEphemeris
+GPSCNAV2Ephemeris
+BeiDouCNAV1Ephemeris
+BeiDouCNAV2Ephemeris
+BeiDouCNAV3Ephemeris
 galileo_data_sources
 galileo_sv_health
 RinexNavWriter
 write_ephemeris!
+SystemTimeOffset
+EarthOrientation
+KlobucharIonosphere
+NeQuickGIonosphere
+BDGIMIonosphere
+write_system_message!
 ```
 
 ## Writers
@@ -69,7 +80,11 @@ The methods of these functions come with the package extensions.
 ```@docs
 rinex_ephemeris
 has_rinex_ephemeris
+write_navigation!
+navigation_records
+NavigationRecords
 add_header_records!
+system_messages
 observation_code
 observation_codes
 gnss_time_system
