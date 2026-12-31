@@ -280,6 +280,47 @@ end
     @test behind.transmission_time == 30 + 604800
 end
 
+@testset "a week number decoded before the week crossover" begin
+    # The time of week updates with every message and the week number only with some, so
+    # just after a crossover a decoder still holds the old week number. The record is
+    # dated in the new week, not a week early.
+    kept_week = (; TOW = 30, time_of_week_at_last_WN = 604770)
+    gps = rinex_ephemeris(
+        decoder_with(GPSL1CA(), 13, gps_lnav_data(; kept_week..., t_oe = 0, t_oc = 0));
+        approximate_year = YEAR,
+    )
+    @test gps.week == GPS_WEEK + 1
+    @test gps.toc == GPS_TOC + Day(3)
+    @test gps.transmission_time == 30
+    galileo = rinex_ephemeris(
+        decoder_with(
+            GalileoE1B(),
+            24,
+            galileo_inav_data(; kept_week..., t_0e = 0.0, t_0c = 0.0),
+        );
+        approximate_year = YEAR,
+    )
+    @test galileo.week == GPS_WEEK + 1
+    @test galileo.toc == GPS_TOC + Day(3)
+    @test galileo.transmission_time == 30
+    beidou = rinex_ephemeris(
+        decoder_with(
+            BeiDouB1I(),
+            24,
+            beidou_dnav_data(;
+                SOW = 30,
+                time_of_week_at_last_WN = 604770,
+                t_oe = 0,
+                t_oc = 0,
+            ),
+        );
+        approximate_year = YEAR,
+    )
+    @test beidou.week == BDT_WEEK + 1
+    @test beidou.toc == DateTime(2020, 1, 5)
+    @test beidou.transmission_time == 30
+end
+
 @testset "Galileo ephemeris records" begin
     decoder = decoder_with(GalileoE1B(), 24, galileo_inav_data())
     eph = rinex_ephemeris(decoder; approximate_year = YEAR)
