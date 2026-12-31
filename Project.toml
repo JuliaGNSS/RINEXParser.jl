@@ -18,7 +18,7 @@ RINEXParserGNSSSignalsExt = "GNSSSignals"
 [compat]
 Aqua = "0.8"
 Dates = "1"
-GNSSDecoder = "6"
+GNSSDecoder = "6.1.1"
 GNSSSignals = "5"
 InteractiveUtils = "1"
 Printf = "1"
