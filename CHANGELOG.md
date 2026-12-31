@@ -1,5 +1,26 @@
 # Changelog
 
+# [6.0.0](https://github.com/JuliaGNSS/RINEXParser.jl/compare/v5.0.0...v6.0.0) (2026-12-31)
+
+
+* feat!: write RINEX 4.02, with 3.05 as an option ([b41ee34](https://github.com/JuliaGNSS/RINEXParser.jl/commit/b41ee345fa0b99beb5d30b78d4bae5e2f7d35eff))
+
+
+### BREAKING CHANGES
+
+* RinexObsWriter and RinexNavWriter write RINEX 4.02 by
+default. Pass version = 3.05 to them, and to rinex_ephemeris and
+has_rinex_ephemeris, for the files written before, which programs without a
+RINEX 4 reader such as RTKLIB need. add_header_records! requires the version for a
+header, or takes the writer in its place. A 4.02 writer
+rejects a RinexNavHeader with ionospheric_corrections or
+time_system_corrections; write them with write_system_message!. In 4.02
+add_header_records! collects the leap seconds only, and rinex_ephemeris also
+returns the ephemeris types of the CNAV messages. An ephemeris type of your
+own needs a method of RINEXParser.navigation_message_type.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+
 # [5.0.0](https://github.com/JuliaGNSS/RINEXParser.jl/compare/v4.1.0...v5.0.0) (2026-11-30)
 
 
